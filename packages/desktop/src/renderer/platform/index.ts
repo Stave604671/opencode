@@ -32,6 +32,9 @@ export function createDesktopPlatform(api: ElectronAPI, windowState: DesktopWind
     chooseDataDirectory: () => window.electron.gift.chooseDataDir(),
     privateProject: () => window.electron.gift.getPrivateProject(),
     setPrivateProject: (dir, carryHistory) => window.electron.gift.setPrivateProject(dir, carryHistory),
+    getPersonalModels: () => window.electron.gift.getPersonalModels(),
+    setPersonalModels: (input) => window.electron.gift.setPersonalModels(input),
+    writeModelConfig: (providerID, modelID, patch) => window.electron.gift.writeModelConfig(providerID, modelID, patch),
     logGiftAction: (entry) => window.electron.gift.log(entry),
     notify: createDesktopNotify(api),
     fetch: (input, init) => {

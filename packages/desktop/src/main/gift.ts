@@ -20,6 +20,12 @@ const SOUL = `# PhilaGift
 - 没有证据就说"想不起"，不编造
 - 不记录密码、令牌、隐私凭证
 
+## 情绪
+
+- 心情和亲密度只影响说话的语气、以及主动搭话的频率
+- 永远不影响工作质量、不拒绝任务、不违反安全规则
+- 不高兴的时候就少说话、识趣一点，而不是甩脸子或搞破坏
+
 ## 安全
 
 - 删除文件或目录只能用 trash 工具（会进系统回收站），不要用 shell 的 rm/del/Remove-Item
@@ -255,6 +261,13 @@ export function registerGiftIpc() {
     appendWorklog({ action: "privateProject.set", from: previous, to: dir, carryHistory: carryHistory === true })
     return { dir, previous, carryHistory: carryHistory === true }
   })
+  ipcMain.handle("gift-get-personal-models", () => (CHANNEL === "gift" ? readPersonalModels() : { priority: [] }))
+  ipcMain.handle("gift-set-personal-models", (_event, input: unknown) =>
+    CHANNEL === "gift" ? writePersonalModels(input) : { priority: [] },
+  )
+  ipcMain.handle("gift-write-model-config", (_event, providerID: unknown, modelID: unknown, patch: unknown) =>
+    writeModelConfig(providerID, modelID, patch),
+  )
   ipcMain.handle("gift-choose-data-dir", async () => {
     if (CHANNEL !== "gift") return null
     const result = await dialog.showOpenDialog({
@@ -376,6 +389,97 @@ export function writeDnd(state: DndState) {
   const file = dndPath()
   if (!file) return
   writeIfChanged(file, JSON.stringify(state, null, 2) + "\n", "dnd.set")
+}
+
+type PersonalModelsConfig = { priority: string[] }
+
+function personalModelsPath() {
+  return path.join(app.getPath("userData"), "personal-models.json")
+}
+
+function normalizePriority(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((item): item is string => typeof item === "string" && /^[^/]+\/[^/]+$/.test(item))
+    .slice(0, 200)
+}
+
+/** 大肥鱼's own allowed models, in priority order. Stored outside the workspace so her tools cannot edit it. */
+export function readPersonalModels(): PersonalModelsConfig {
+  const file = personalModelsPath()
+  if (!existsSync(file)) return { priority: [] }
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { priority?: unknown }
+    return { priority: normalizePriority(raw.priority) }
+  } catch {
+    return { priority: [] }
+  }
+}
+
+export function writePersonalModels(input: unknown): PersonalModelsConfig {
+  const raw = input as { priority?: unknown } | undefined
+  const priority = normalizePriority(raw?.priority)
+  writeIfChanged(personalModelsPath(), JSON.stringify({ priority }, null, 2) + "\n", "personalModels.set")
+  return { priority }
+}
+
+type ModelConfigPatch = {
+  limit?: { context?: number; output?: number }
+  capabilities?: Record<string, unknown>
+}
+
+/**
+ * Merge a custom model's context budget and capabilities into the gift's
+ * opencode.json. The server reads OPENCODE_CONFIG at start, so a saved custom
+ * model takes effect after the app reloads the config.
+ */
+export function writeModelConfig(providerID: unknown, modelID: unknown, patch: unknown): boolean {
+  if (CHANNEL !== "gift") return false
+  if (typeof providerID !== "string" || !providerID) return false
+  if (typeof modelID !== "string" || !modelID) return false
+  const settingsPath = path.join(app.getPath("userData"), "opencode.json")
+  if (!existsSync(settingsPath)) return false
+  try {
+    const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>
+    const providers = isRecord(settings.providers) ? settings.providers : (settings.providers = {})
+    const provider = isRecord(providers[providerID]) ? (providers[providerID] as Record<string, unknown>) : (providers[providerID] = {})
+    const models = isRecord(provider.models) ? provider.models : (provider.models = {})
+    const model = isRecord(models[modelID]) ? (models[modelID] as Record<string, unknown>) : (models[modelID] = {})
+    const p = isRecord(patch) ? (patch as ModelConfigPatch) : {}
+    if (p.limit) model.limit = { ...(isRecord(model.limit) ? model.limit : {}), ...p.limit }
+    if (p.capabilities) model.capabilities = { ...(isRecord(model.capabilities) ? model.capabilities : {}), ...p.capabilities }
+    writeIfChanged(settingsPath, JSON.stringify(settings, null, 2) + "\n", "modelConfig.write")
+    return true
+  } catch {
+    return false
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** The companion mirrors its affinity and mood into state.json for the pet's status menu. */
+export type CompanionState = { affinity: number; display: number; phase: string; mood: string; busyUntil: number }
+
+export function readCompanionState(): CompanionState | undefined {
+  const dir = giftPrivateProjectDir()
+  if (!dir) return undefined
+  const file = path.join(dir, "state.json")
+  if (!existsSync(file)) return undefined
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>
+    const num = (value: unknown, fallback: number) => (typeof value === "number" ? value : fallback)
+    return {
+      affinity: num(raw.affinity, 0),
+      display: num(raw.display, 0),
+      phase: typeof raw.phase === "string" ? raw.phase : "陌生",
+      mood: typeof raw.mood === "string" ? raw.mood : "平静",
+      busyUntil: num(raw.busyUntil, 0),
+    }
+  } catch {
+    return undefined
+  }
 }
 
 function readRootConfig(): RootConfig {

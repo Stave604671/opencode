@@ -83,6 +83,18 @@ export function createCompanionHomeController(home: HomeController) {
     if (!conn || !session || !dir) return
     setDay(date)
     home.project.openProjectSession(conn, dir, session)
+    // The personal page runs on the first model in 大肥鱼's allowlist.
+    const first = (await platform.getPersonalModels?.())?.priority?.[0]
+    const slash = first ? first.indexOf("/") : -1
+    if (first && slash > 0) {
+      void home.server
+        .context(conn)
+        .sdk.api.session.switchModel({
+          sessionID: session.id,
+          model: { providerID: first.slice(0, slash), id: first.slice(slash + 1) },
+        })
+        .catch(() => undefined)
+    }
   }
 
   // The boot that wakes the companion: the moment the private project is

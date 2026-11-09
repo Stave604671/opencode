@@ -69,6 +69,17 @@ type PlatformBase = {
   /** Move the private project home; `carryHistory` carries her conversations along. */
   setPrivateProject?(dir: string, carryHistory: boolean): Promise<{ dir: string; error?: string } | null>
 
+  /** 大肥鱼's allowed models in priority order (keys `provider/model`); empty means no restriction. */
+  getPersonalModels?(): Promise<{ priority: string[] }>
+  setPersonalModels?(input: { priority: string[] }): Promise<{ priority: string[] }>
+
+  /** Merge a custom model's context budget and capabilities into the gift's config. */
+  writeModelConfig?(
+    providerID: string,
+    modelID: string,
+    patch: { limit?: { context?: number; output?: number }; capabilities?: Record<string, unknown> },
+  ): Promise<boolean>
+
   /** Append a user-driven settings change to the desktop gift worklog. */
   logGiftAction?(entry: Record<string, unknown>): Promise<void> | void
 

@@ -546,6 +546,18 @@ export const dict = {
 
   "settings.models.title": "模型",
   "settings.models.description": "可在此处配置模型设置。",
+  "settings.personalModels.title": "个人模型",
+  "settings.personalModels.description": "个人会话允许使用的模型，按优先级排列。个人页只显示这些；干活项目各用各的。",
+  "settings.personalModels.empty": "还没配置。从下面挑，或添加一个自定义模型。",
+  "settings.personalModels.up": "上移",
+  "settings.personalModels.down": "下移",
+  "settings.personalModels.remove": "移除",
+  "settings.personalModels.addCustom": "添加自定义模型",
+  "settings.personalModels.providerPlaceholder": "供应商 ID（如 my-openai）",
+  "settings.personalModels.modelPlaceholder": "模型 ID（如 gpt-4o-mini）",
+  "settings.personalModels.contextPlaceholder": "上下文预算（如 128000）",
+  "settings.personalModels.outputPlaceholder": "最大输出 token（如 8192）",
+  "settings.personalModels.vision": "支持图片输入",
 
   "settings.permissions.tool.read.title": "读取",
   "settings.permissions.tool.read.description": "读取文件（匹配文件路径）",

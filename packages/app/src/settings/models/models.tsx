@@ -14,6 +14,7 @@ import { SettingsRow } from "@/settings/row"
 import { CONSOLE_GROUP_KEY, consoleModelGroup, ProviderModelSections } from "@/providers/models/provider-group"
 import { SettingsSearchEmpty } from "@/settings/search-empty"
 import { SettingsSearchField } from "@/settings/search-field"
+import { SettingsPersonalModels } from "./personal-models"
 
 import "@/settings/settings.css"
 
@@ -158,6 +159,7 @@ export const SettingsModels: Component<{
       </div>
 
       <div class="settings-tab-body settings-models">
+        <SettingsPersonalModels />
         <Show
           when={!list.grouped.loading}
           fallback={

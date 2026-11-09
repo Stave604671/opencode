@@ -16,6 +16,13 @@ export type ElectronNative = {
     log(entry: Record<string, unknown>): Promise<void>
     getPrivateProject(): Promise<string>
     setPrivateProject(dir: string, carryHistory: boolean): Promise<{ dir: string; previous?: string; carryHistory?: boolean; error?: string } | null>
+    getPersonalModels(): Promise<{ priority: string[] }>
+    setPersonalModels(input: { priority: string[] }): Promise<{ priority: string[] }>
+    writeModelConfig(
+      providerID: string,
+      modelID: string,
+      patch: { limit?: { context?: number; output?: number }; capabilities?: Record<string, unknown> },
+    ): Promise<boolean>
   }
 }
 

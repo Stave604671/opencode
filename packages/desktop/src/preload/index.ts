@@ -40,6 +40,10 @@ contextBridge.exposeInMainWorld("electron", {
     getPrivateProject: () => ipcRenderer.invoke("gift-get-private-project"),
     setPrivateProject: (dir: string, carryHistory: boolean) =>
       ipcRenderer.invoke("gift-set-private-project", dir, carryHistory),
+    getPersonalModels: () => ipcRenderer.invoke("gift-get-personal-models"),
+    setPersonalModels: (input: { priority: string[] }) => ipcRenderer.invoke("gift-set-personal-models", input),
+    writeModelConfig: (providerID: string, modelID: string, patch: unknown) =>
+      ipcRenderer.invoke("gift-write-model-config", providerID, modelID, patch),
   },
 })
 
