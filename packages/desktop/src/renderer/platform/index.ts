@@ -30,6 +30,8 @@ export function createDesktopPlatform(api: ElectronAPI, windowState: DesktopWind
     restart: async () => api.relaunch(),
     dataDirectory: () => window.electron.gift.getDataDir(),
     chooseDataDirectory: () => window.electron.gift.chooseDataDir(),
+    privateProject: () => window.electron.gift.getPrivateProject(),
+    setPrivateProject: (dir, carryHistory) => window.electron.gift.setPrivateProject(dir, carryHistory),
     logGiftAction: (entry) => window.electron.gift.log(entry),
     notify: createDesktopNotify(api),
     fetch: (input, init) => {

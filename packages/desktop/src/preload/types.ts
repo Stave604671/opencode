@@ -14,6 +14,8 @@ export type ElectronNative = {
     savePersona(text: string): Promise<void>
     resetPersona(): Promise<string>
     log(entry: Record<string, unknown>): Promise<void>
+    getPrivateProject(): Promise<string>
+    setPrivateProject(dir: string, carryHistory: boolean): Promise<{ dir: string; previous?: string; carryHistory?: boolean; error?: string } | null>
   }
 }
 

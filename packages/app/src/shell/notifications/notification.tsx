@@ -1,4 +1,4 @@
-import { errorReason, lastReplyText, petSpeech } from "@/runtime/server/pet-speech"
+import { errorReason, lastReplyText, petSpeech, summarizeReply } from "@/runtime/server/pet-speech"
 import { createEffect, createMemo, onCleanup, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Schema } from "effect"
@@ -31,6 +31,26 @@ function isSessionUnread(session?: Pick<SessionInfo, "time">) {
   const time = session?.time
 
   return time?.idle !== undefined && (time.viewed === undefined || time.idle > time.viewed)
+}
+
+/**
+ * The companion tags the synthetic prompt that starts each of her turns with
+ * `metadata.companion`: "proactive" for chit-chat, "reflect" and "diary" for her
+ * private evening reckoning. Reading the last tag tells the notification which
+ * of the three just finished, so chit-chat may pop the bubble while the other two
+ * stay silent.
+ */
+function companionKind(messages: unknown): "proactive" | "reflect" | "diary" | null {
+  if (!Array.isArray(messages)) return null
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (!message || typeof message !== "object") continue
+    const metadata = (message as { metadata?: unknown }).metadata
+    if (!metadata || typeof metadata !== "object") continue
+    const kind = (metadata as { companion?: unknown }).companion
+    if (kind === "proactive" || kind === "reflect" || kind === "diary") return kind
+  }
+  return null
 }
 
 // The list Desktop kept before unread state moved to the server. Until its viewed state reaches the server, unread
@@ -224,6 +244,21 @@ export function createServerNotificationState(input: {
       if (!session) return
 
       if (session.parentID) return
+
+      // 大肥鱼's own home. Proactive chit-chat pops the bubble even when the user is
+      // not looking at the session — reaching out is the whole point. Reflections and
+      // the diary are her private evening reckoning and stay silent, no bubble.
+      const messages = input.data.session.message.list(sessionID)
+      const companion = companionKind(messages)
+      if (companion) {
+        if (companion === "proactive" && settings.notifications.agent()) {
+          const line = summarizeReply(lastReplyText(messages)) ?? language.t("notification.speech.doneUnknown")
+          void input.coordinator.system(`${input.key}\0${eventID}`, () =>
+            platform.notify(line, undefined, () => openNotificationSession(tabs, input.key, sessionID), "info"),
+          )
+        }
+        return
+      }
 
       const hasOpenTab = sessionIDHasOpenTab(tabs.store, input.key, sessionID)
 

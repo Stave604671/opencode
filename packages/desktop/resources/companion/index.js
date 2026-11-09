@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin"
 import { Database } from "bun:sqlite"
 import { randomUUID } from "node:crypto"
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, statSync } from "node:fs"
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 
 const TICK_MS = 60_000
@@ -9,22 +9,29 @@ const MINUTE = 60_000
 const DAY = 86_400_000
 const EVENT_LIMIT = 500
 const RECALL_LIMIT = 6
+/** Title prefix of the companion's own daily conversation, so the glance can skip it. */
+const HOME_TITLE = "大肥鱼 · "
 
 const latest = new Map()
 let database
 let scheduler
+/** The private project home the companion's own brain binds to; work projects skip the scheduler. */
+let privateDir = ""
+/** Read-only handle to the central session store, for cross-project vitality and a light glance. */
+let centralDb = null
+/** 24-bucket hourly activity histogram: the vitality chart, learned from real usage. */
+const vitality = new Array(24).fill(0)
 
 export default Plugin.define({
   id: "phila.companion",
   async setup(ctx) {
     const dataDir =
       typeof ctx.options.dataDir === "string" ? ctx.options.dataDir : path.join(ctx.location.directory, ".phila")
+    privateDir = typeof ctx.options.privateDir === "string" ? path.resolve(ctx.options.privateDir) : ""
     mkdirSync(dataDir, { recursive: true })
-    database = open(dataDir)
-
-    if (!Number(stateGet(database, "next_proactive_at", 0))) {
-      stateSet(database, "next_proactive_at", Date.now() + random(30, 90) * MINUTE)
-    }
+    // The memory store is one per process: every instance (work project or the
+    // private home) reads and writes the same long-term memory and event log.
+    if (!database) database = open(dataDir)
 
     const workspace = path.resolve(ctx.location.directory)
     const dataRoot = path.resolve(dataDir)
@@ -288,6 +295,7 @@ export default Plugin.define({
       database.query("DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY id DESC LIMIT ?)").run(EVENT_LIMIT)
       stateSet(database, "affinity", Math.min(1000, Number(stateGet(database, "affinity", 0)) + 1))
       stateSet(database, "last_user_at", at)
+      observeActivity(new Date(at).getHours())
     })
 
     await ctx.session.hook("context", (event) => {
@@ -309,17 +317,20 @@ export default Plugin.define({
       event.system.push({ type: "text", text: stateLine(database) })
     })
 
-    startScheduler(ctx, database)
-    console.log("[companion] ready", { dataDir })
+    // The companion's brain runs once, from the private project instance. Work
+    // project instances still register the tools and safety guards, and their
+    // prompts feed the shared memory and vitality, but they never start a second
+    // scheduler or speak on the user's behalf.
+    const isHome = privateDir !== "" && normalizeDir(ctx.location.directory) === normalizeDir(privateDir)
+    if (isHome) startScheduler(ctx, database)
+    console.log("[companion] ready", { dataDir, isHome })
 
     return () => {
-      if (scheduler) {
+      if (scheduler && isHome) {
         clearInterval(scheduler)
         scheduler = undefined
       }
-      database?.close()
-      database = undefined
-      latest.clear()
+      latest.delete(ctx.sessionID ?? "")
     }
   },
 })
@@ -452,38 +463,61 @@ function stateLine(db) {
 function startScheduler(ctx, db) {
   if (scheduler) return
 
+  if (!Number(stateGet(db, "next_proactive_at", 0))) {
+    stateSet(db, "next_proactive_at", Date.now() + random(30, 90) * MINUTE)
+  }
+  void seedVitality(db)
+
+  // A scheduled line waits on the model, which routinely outlasts the interval; an
+  // overlapping tick would read the same "not done today" state and say it twice.
+  let running = false
   const tick = async () => {
+    if (running) return
+    running = true
     try {
       const at = Date.now()
-      const now = new Date()
-      const day = localDay(now)
-      const hour = now.getHours()
+      const day = localDay(new Date())
+      const hour = new Date().getHours()
 
-      if (hour >= 8 && hour < 23) {
+      // Proactive chit-chat: only during a learned active hour, never inside a
+      // do-not-disturb window, and only once the user has gone quiet for a while.
+      if (!dndActive() && isActiveHour(hour)) {
         const next = Number(stateGet(db, "next_proactive_at", 0)) || at + random(30, 90) * MINUTE
         if (at >= next) {
           const lastUser = Number(stateGet(db, "last_user_at", 0))
-          if (lastUser > 0 && at - lastUser >= 30 * MINUTE) {
-            await say(ctx, "（你突然想起他/她。主动说一句自然的话，别问“在吗”，别客服腔，别解释你是 AI。）", "主动想起你", "proactive")
+          if (lastUser > 0 && at - lastUser >= 20 * MINUTE) {
+            await say(
+              ctx,
+              db,
+              "（你突然想起他/她。主动说一句自然的话，别问“在吗”，别客服腔，别解释你是 AI。）",
+              "主动想起你",
+              "proactive",
+            )
           }
-          stateSet(db, "next_proactive_at", at + random(30, 180) * MINUTE)
+          stateSet(db, "next_proactive_at", at + random(30, 150) * MINUTE)
         }
       }
 
-      if (hour === 22 && stateGet(db, "last_reflect", "") !== day) {
+      // Self-reflection and the diary are the evening wrap-up: past eight, after
+      // the day's activity has wound down, each at most once a day. They run even
+      // during do-not-disturb — they are 大肥鱼's private reckoning, not addressed
+      // to the user, so the bubble for them is deliberately not shown.
+      if (hour >= 20 && stateGet(db, "last_reflect", "") !== day && woundDown(db, at)) {
         await say(
           ctx,
-          "（晚上十点。回头想想这段时间的自己：你发现自己有什么变化？用第一人称说两三句，不要总结报告。）",
+          db,
+          `（晚上。回头想想这段时间的自己：你发现自己有什么变化？用第一人称说两三句，不要总结报告。${glanceAtDay()}）`,
           "自我认知",
           "reflect",
         )
         stateSet(db, "last_reflect", day)
       }
 
-      if (hour === 23 && stateGet(db, "last_diary", "") !== day) {
+      if (hour >= 20 && stateGet(db, "last_diary", "") !== day && woundDown(db, at)) {
         await say(
           ctx,
-          "（该写日记了。回顾今天和用户聊过的内容，用 remember 工具记录 1-3 条值得长期记住的事；没有值得记的就不要记。然后写两句今天的日记，用你自己的口气。只写有证据的事，不要编造。）",
+          db,
+          `（该写日记了。回顾今天，用 remember 工具记录 1-3 条值得长期记住的事；没有值得记的就不要记。然后写两句今天的日记，用你自己的口气，只写有证据的事。${glanceAtDay()}）`,
           "写日记",
           "diary",
         )
@@ -491,6 +525,8 @@ function startScheduler(ctx, db) {
       }
     } catch (error) {
       console.error("[companion] scheduler failed", error)
+    } finally {
+      running = false
     }
   }
 
@@ -498,20 +534,203 @@ function startScheduler(ctx, db) {
   setTimeout(() => void tick(), 8_000)
 }
 
-async function say(ctx, text, description, kind) {
-  const result = await ctx.session.list({ order: "desc", limit: 10 })
+/**
+ * 大肥鱼's own home conversation: one session per day, found or created in the
+ * private project. Every proactive line, reflection and diary lands here, so the
+ * user can flip back through the days later.
+ *
+ * Listing and creating are two round trips, so three sources asking at once would
+ * create three conversations for the same day. One attempt per title is shared
+ * until it settles.
+ */
+const homeSessions = new Map()
+
+function todaySession(ctx, db) {
+  const title = `${HOME_TITLE}${localDay(new Date())}`
+  const pending = homeSessions.get(title)
+  if (pending) return pending
+  const run = findOrCreateHome(ctx, title).finally(() => homeSessions.delete(title))
+  homeSessions.set(title, run)
+  return run
+}
+
+async function findOrCreateHome(ctx, title) {
+  const result = await ctx.session.list({ order: "desc", limit: 50 })
   const sessions = result?.data ?? []
-  const session = sessions.find((item) => !item.parentID) ?? sessions[0]
-  if (!session) return
+  const existing = sessions.find((item) => item.title === title && !item.parentID)
+  if (existing) return existing
+  return ctx.session.create({ title })
+}
+
+async function say(ctx, db, text, description, kind) {
+  const session = await todaySession(ctx, db)
+  if (!session || !session.id) return
 
   await ctx.session.synthetic({
     sessionID: session.id,
     text,
     description,
     delivery: "queue",
-    metadata: { companion: kind },
+    metadata: { companion: kind, day: localDay(new Date()) },
   })
-  console.log("[companion] scheduled", { kind, sessionID: session.id })
+  console.log("[companion] scheduled", { kind, sessionID: session.id, day: localDay(new Date()) })
+}
+
+/** The user has finished for the day: quiet for at least an hour. */
+function woundDown(db, at) {
+  const lastUser = Number(stateGet(db, "last_user_at", 0))
+  if (lastUser <= 0) return true
+  return at - lastUser >= 60 * MINUTE
+}
+
+/**
+ * Whether this hour is one the user actually works in, learned from the vitality
+ * chart. An hour counts if it carries a real share of the busiest hour; with no
+ * history yet, fall back to a plain waking window so the pet is not silent on day one.
+ */
+function isActiveHour(hour) {
+  const peak = Math.max(...vitality, 0)
+  if (peak <= 0) return hour >= 8 && hour < 23
+  return vitality[hour] >= Math.max(1, peak * 0.1)
+}
+
+/** Fold one observed prompt into the vitality chart and persist it. */
+function observeActivity(hour) {
+  vitality[hour] = (vitality[hour] ?? 0) + 1
+  if (database) stateSet(database, "vitality", JSON.stringify(vitality))
+}
+
+/**
+ * Load the learned chart, seeding it from the central session store once when
+ * there is no local history. The central read is read-only and bounded to the
+ * recent past, so a big store never stalls the scheduler.
+ */
+function seedVitality(db) {
+  const stored = stateGet(db, "vitality", "")
+  if (stored) {
+    try {
+      const parsed = JSON.parse(stored)
+      for (let hour = 0; hour < 24; hour += 1) vitality[hour] = Number(parsed[hour]) || 0
+    } catch {
+      // A corrupt chart falls through to the central seed below.
+    }
+  }
+  if (vitality.some((value) => value > 0)) return
+
+  let central = null
+  try {
+    central = openCentral()
+    if (!central) return
+    const rows = central
+      .query("SELECT strftime('%H', time_created / 1000, 'unixepoch') AS h FROM session WHERE time_created > ?")
+      .all(Date.now() - 30 * DAY)
+    for (const row of rows) {
+      const hour = Number(row.h)
+      if (hour >= 0 && hour < 24) vitality[hour] += 1
+    }
+    if (vitality.some((value) => value > 0)) stateSet(db, "vitality", JSON.stringify(vitality))
+  } catch (error) {
+    console.error("[companion] vitality seed failed", error)
+  } finally {
+    central?.close()
+    centralDb = null
+  }
+}
+
+/**
+ * A light glance at today across all projects: which were touched, in one line,
+ * so a reflection or diary can note what was left unresolved without spending
+ * compute reading a whole project through.
+ */
+function glanceAtDay() {
+  let central = null
+  try {
+    central = openCentral()
+    if (!central) return ""
+    const rows = recentSessions(central)
+    if (rows.length === 0) return "（今天没有别的项目动过，就你自己这摊事。）"
+    const titles = rows.map((row) => row.title || "未命名").filter(Boolean)
+    return `（今天你忙过这些：${titles.join("、")}。瞟一眼有没有卡住没解决的，别去翻。）`
+  } catch {
+    return ""
+  } finally {
+    central?.close()
+    centralDb = null
+  }
+}
+
+/**
+ * Today's conversations across every project, newest first.
+ *
+ * Read the shape off the database instead of assuming it: the v2 store renamed
+ * the table to `session_v2` (the old query named `session` and always threw, so
+ * the reflection and the diary silently lost their context), and subagent runs
+ * carry a `parent_id` that makes them noise here. Reading ~200 rows off the
+ * primary key costs a few milliseconds, so no index is warranted.
+ */
+function recentSessions(db) {
+  const startOfToday = new Date()
+  startOfToday.setHours(0, 0, 0, 0)
+  const table = ["session_v2", "session"].find((name) => hasTable(db, name))
+  if (!table) return []
+  const rootOnly = hasColumn(db, table, "parent_id") ? " AND parent_id IS NULL" : ""
+  const ownHome = hasColumn(db, table, "title") ? " AND title NOT LIKE ?" : ""
+  const sql = `SELECT title FROM ${table} WHERE time_updated > ?${rootOnly}${ownHome} ORDER BY time_updated DESC LIMIT 6`
+  const args = ownHome ? [startOfToday.getTime(), `${HOME_TITLE}%`] : [startOfToday.getTime()]
+  return db.query(sql).all(...args)
+}
+
+function hasTable(db, name) {
+  return !!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)
+}
+
+function hasColumn(db, table, column) {
+  return db.query(`PRAGMA table_info(\`${table}\`)`).all().some((row) => row.name === column)
+}
+
+/** The central session store, opened read-only for the cross-project glance. */
+function openCentral() {
+  if (centralDb) return centralDb
+  const file = process.env.OPENCODE_DB
+  if (!file || !existsSync(file)) return null
+  try {
+    centralDb = new Database(file, { readonly: true })
+    return centralDb
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Do-not-disturb, written by the desktop when the user right-clicks the pet. The
+ * pet only suppresses proactive chit-chat with it; reflections, the diary and
+ * task-completion alerts are not its to silence.
+ */
+function dndActive() {
+  if (!privateDir) return false
+  const file = path.join(privateDir, "dnd.json")
+  if (!existsSync(file)) return false
+  let toggle = false
+  let start = null
+  let end = null
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8"))
+    toggle = raw.toggle === true
+    start = typeof raw.start === "number" ? raw.start : null
+    end = typeof raw.end === "number" ? raw.end : null
+  } catch {
+    return false
+  }
+  if (toggle) return true
+  if (start === null || end === null) return false
+  const hour = new Date().getHours()
+  // A range that wraps midnight (for example 22 → 6) is the night, not the whole day.
+  if (start <= end) return hour >= start && hour < end
+  return hour >= start || hour < end
+}
+
+function normalizeDir(dir) {
+  return path.resolve(dir).toLowerCase()
 }
 
 function localDay(date) {

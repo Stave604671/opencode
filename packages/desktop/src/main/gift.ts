@@ -152,6 +152,8 @@ export function configureGift() {
   const memory = path.join(userDir, "memory.md")
   const settingsPath = path.join(userDir, "opencode.json")
   const companion = path.join(root, "companion")
+  const privateDir = privateProjectDir(root)
+  ensurePrivateProject(privateDir)
   const plugin = app.isPackaged
     ? path.join(process.resourcesPath, "companion")
     : path.join(app.getAppPath(), "resources", "companion")
@@ -192,6 +194,7 @@ export function configureGift() {
         package: plugin,
         options: {
           dataDir: companion,
+          privateDir,
           worklog: path.join(userDir, "worklog.jsonl"),
           backupRoot: path.join(userDir, "backups", "agent"),
         },
@@ -237,6 +240,21 @@ export function registerGiftIpc() {
     if (typeof entry !== "object" || entry === null) return
     appendWorklog({ action: "ui", ...(entry as Record<string, unknown>) })
   })
+  ipcMain.handle("gift-get-private-project", () =>
+    CHANNEL === "gift" ? privateProjectDir(readRootConfig().root) : app.getPath("userData"),
+  )
+  ipcMain.handle("gift-set-private-project", (_event, dir: unknown, carryHistory: unknown) => {
+    if (CHANNEL !== "gift" || typeof dir !== "string" || !path.isAbsolute(dir)) return null
+    const root = readRootConfig().root
+    const invalid = validateDataRoot(dir)
+    if (invalid) return { error: invalid }
+    const previous = privateProjectDir(root)
+    if (dir === previous) return { dir }
+    ensurePrivateProject(dir)
+    writePrivateProject(dir)
+    appendWorklog({ action: "privateProject.set", from: previous, to: dir, carryHistory: carryHistory === true })
+    return { dir, previous, carryHistory: carryHistory === true }
+  })
   ipcMain.handle("gift-choose-data-dir", async () => {
     if (CHANNEL !== "gift") return null
     const result = await dialog.showOpenDialog({
@@ -275,8 +293,89 @@ export function registerGiftIpc() {
   })
 }
 
+/**
+ * The private project: 大肥鱼's home. A dedicated directory that is a real,
+ * browsable project where the companion's own conversations live (one session
+ * per day). It is separate from the work projects the user opens to get things
+ * done, and separate from the data root where the SQLite databases sit.
+ *
+ * Defaults to a folder next to the running executable so the app ships its own
+ * home out of the box; the user may move it (with a choice of whether to carry
+ * the history along), and removing it asks for confirmation because 大肥鱼
+ * loses its home.
+ */
 function rootConfigPath() {
   return path.join(app.getPath("userData"), "data-root.json")
+}
+
+function privateProjectConfigPath() {
+  return path.join(app.getPath("userData"), "private-project.json")
+}
+
+function defaultPrivateProjectDir(root: string) {
+  const installRoot = app.isPackaged ? path.dirname(process.execPath) : root
+  return path.join(installRoot, "phila-space")
+}
+
+export function privateProjectDir(root: string): string {
+  const configured = readPrivateProject()
+  if (configured) return configured
+  const fallback = defaultPrivateProjectDir(root)
+  return fallback
+}
+
+function readPrivateProject(): string | undefined {
+  const file = privateProjectConfigPath()
+  if (!existsSync(file)) return undefined
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { dir?: unknown }
+    return typeof raw.dir === "string" && path.isAbsolute(raw.dir) ? raw.dir : undefined
+  } catch {
+    appendWorklog({ action: "privateProject.readFailed", file: privateProjectConfigPath() })
+    return undefined
+  }
+}
+
+function writePrivateProject(dir: string) {
+  writeIfChanged(privateProjectConfigPath(), JSON.stringify({ dir }, null, 2) + "\n", "privateProject.set")
+}
+
+function ensurePrivateProject(dir: string) {
+  mkdirSync(dir, { recursive: true })
+}
+
+/** The private project home, for the gift channel; undefined elsewhere. */
+export function giftPrivateProjectDir(): string | undefined {
+  if (CHANNEL !== "gift") return undefined
+  return privateProjectDir(readRootConfig().root)
+}
+
+type DndState = { toggle: boolean; start: number | null; end: number | null }
+
+function dndPath() {
+  const dir = giftPrivateProjectDir()
+  return dir ? path.join(dir, "dnd.json") : undefined
+}
+
+export function readDnd(): DndState {
+  const file = dndPath()
+  if (!file || !existsSync(file)) return { toggle: false, start: null, end: null }
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<DndState>
+    return {
+      toggle: raw.toggle === true,
+      start: typeof raw.start === "number" ? raw.start : null,
+      end: typeof raw.end === "number" ? raw.end : null,
+    }
+  } catch {
+    return { toggle: false, start: null, end: null }
+  }
+}
+
+export function writeDnd(state: DndState) {
+  const file = dndPath()
+  if (!file) return
+  writeIfChanged(file, JSON.stringify(state, null, 2) + "\n", "dnd.set")
 }
 
 function readRootConfig(): RootConfig {

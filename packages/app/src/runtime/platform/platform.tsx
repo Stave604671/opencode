@@ -63,6 +63,12 @@ type PlatformBase = {
   /** Ask the native picker for a new data directory; null when cancelled. Applies after restart. */
   chooseDataDirectory?(): Promise<string | null>
 
+  /** The private project 大肥鱼 calls home: her own personal conversation, separate from work projects. */
+  privateProject?(): Promise<string>
+
+  /** Move the private project home; `carryHistory` carries her conversations along. */
+  setPrivateProject?(dir: string, carryHistory: boolean): Promise<{ dir: string; error?: string } | null>
+
   /** Append a user-driven settings change to the desktop gift worklog. */
   logGiftAction?(entry: Record<string, unknown>): Promise<void> | void
 

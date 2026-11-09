@@ -37,6 +37,9 @@ contextBridge.exposeInMainWorld("electron", {
     savePersona: (text: string) => ipcRenderer.invoke("gift-save-persona", text),
     resetPersona: () => ipcRenderer.invoke("gift-reset-persona"),
     log: (entry: Record<string, unknown>) => ipcRenderer.invoke("gift-log", entry),
+    getPrivateProject: () => ipcRenderer.invoke("gift-get-private-project"),
+    setPrivateProject: (dir: string, carryHistory: boolean) =>
+      ipcRenderer.invoke("gift-set-private-project", dir, carryHistory),
   },
 })
 

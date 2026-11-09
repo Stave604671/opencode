@@ -1,10 +1,11 @@
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { app, BrowserWindow, Menu, screen } from "electron"
+import { app, BrowserWindow, Menu, screen, type MenuItemConstructorOptions } from "electron"
 import type { PetActivity, PetSnapshot, PetSpeech, PetState } from "../preload/types"
 import { getLastFocusedWindow, setAppQuitting } from "./windows"
 import { openPersonaWindow } from "./persona"
-import { appendWorklog } from "./gift"
+import { appendWorklog, readDnd, writeDnd } from "./gift"
+import { CHANNEL } from "./constants"
 import { keepOwnBackground } from "./windows/appearance"
 import { getStore } from "./storage/store"
 import { PET_WINDOW_ENABLED_KEY, PET_WINDOW_POSITION_KEY, PET_WINDOW_SIZE_KEY } from "./storage/keys"
@@ -474,20 +475,46 @@ export function quitApp() {
   app.quit()
 }
 
+/** Do-not-disturb: a one-click mute plus a configurable quiet window, written where the companion reads it. */
+function dndMenu(): MenuItemConstructorOptions[] {
+  const dnd = readDnd()
+  const hourMenu = (pick: (hour: number) => void): MenuItemConstructorOptions[] =>
+    Array.from({ length: 24 }, (_, hour) => ({
+      label: `${String(hour).padStart(2, "0")}:00`,
+      click: () => pick(hour),
+    }))
+  return [
+    {
+      label: "临时勿扰",
+      type: "checkbox",
+      checked: dnd.toggle,
+      click: () => writeDnd({ ...dnd, toggle: !dnd.toggle }),
+    },
+    { type: "separator" },
+    { label: "勿扰开始", submenu: hourMenu((hour) => writeDnd({ ...dnd, start: hour })) },
+    { label: "勿扰结束", submenu: hourMenu((hour) => writeDnd({ ...dnd, end: hour })) },
+    { type: "separator" },
+    {
+      label: "清除勿扰",
+      click: () => writeDnd({ toggle: false, start: null, end: null }),
+    },
+  ]
+}
+
 function showPetMenu() {
   const win = petWindow
   if (!win || win.isDestroyed()) return
+  const sizeMenu: MenuItemConstructorOptions[] = [
+    { label: "小", type: "radio", checked: petSize === "small", click: () => setPetSize("small") },
+    { label: "中", type: "radio", checked: petSize === "medium", click: () => setPetSize("medium") },
+    { label: "大", type: "radio", checked: petSize === "large", click: () => setPetSize("large") },
+  ]
+  const dndItem: MenuItemConstructorOptions[] = CHANNEL === "gift" ? [{ label: "勿扰", submenu: dndMenu() }] : []
   Menu.buildFromTemplate([
     { label: "打开工作窗口", click: () => focusMainWindow() },
     { label: "编辑性格…", click: () => openPersonaWindow() },
-    {
-      label: "宠物尺寸",
-      submenu: [
-        { label: "小", type: "radio", checked: petSize === "small", click: () => setPetSize("small") },
-        { label: "中", type: "radio", checked: petSize === "medium", click: () => setPetSize("medium") },
-        { label: "大", type: "radio", checked: petSize === "large", click: () => setPetSize("large") },
-      ],
-    },
+    { label: "宠物尺寸", submenu: sizeMenu },
+    ...dndItem,
     { type: "separator" },
     { label: "退出 PhilaGift", click: () => quitApp() },
   ]).popup({ window: win })

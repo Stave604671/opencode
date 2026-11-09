@@ -9,6 +9,7 @@ import { createHomeScrollController } from "./scroll"
 import { createHomeSessionSearchController } from "./sessions/search"
 import { createHomeSessionsController } from "./sessions/controller"
 import { HomeSessions } from "./sessions/region"
+import { CompanionHome, createCompanionHomeController } from "./companion-home"
 
 export function Home() {
   const mobile = createMediaQuery("(max-width: 767px)")
@@ -17,6 +18,7 @@ export function Home() {
   const sessions = createHomeSessionsController(home)
   const search = createHomeSessionSearchController(home, sessions)
   const scroll = createHomeScrollController(sessions.data.groups)
+  const companion = createCompanionHomeController(home)
 
   return (
     <div
@@ -45,7 +47,12 @@ export function Home() {
           `}
         >
           <Show when={!mobile()}>
-            <HomeProjects projects={projects} scroll={scroll} />
+            <div class="flex min-h-0 flex-col gap-3">
+              <CompanionHome controller={companion} />
+              <div class="min-h-0 flex-1">
+                <HomeProjects projects={projects} scroll={scroll} />
+              </div>
+            </div>
           </Show>
           <HomeSessions sessions={sessions} search={search} scroll={scroll} />
         </div>
