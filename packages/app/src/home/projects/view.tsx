@@ -39,6 +39,8 @@ const projectContextMenuID = (server: ServerConnection.Any, directory: string) =
 
 export type HomeProjectsViewProps = {
   dropdown?: boolean
+  /** Rendered above the Projects heading inside the same panel: 大肥鱼's personal section. */
+  beforeProjects?: JSX.Element
   language: ReturnType<typeof useLanguage>
   servers: ServerConnection.Any[]
   projects: LocalProject[]
@@ -172,6 +174,7 @@ function HomeProjectsPanel(props: HomeProjectsViewProps) {
         props.onWheel(event)
       }}
     >
+      <Show when={!props.dropdown && props.beforeProjects}>{props.beforeProjects}</Show>
       <Show when={!props.dropdown}>
         <div class="flex h-7 min-w-0 shrink-0 items-center justify-between pl-1.5 pr-3">
           {/* Below lg, Projects heads the page on the collapsed sidebar toggle's line. Starting the space at the row's

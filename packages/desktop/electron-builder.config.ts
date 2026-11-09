@@ -177,8 +177,11 @@ const getBase = (appId: string): Configuration => {
     },
     nsis: {
       include: path.join(packageDir, "resources", "windows", "installer.nsh"),
-      oneClick: true,
+      // An assistant, not a one-click install: the user confirms where the app
+      // and its data live instead of the installer quietly filling up C:.
+      oneClick: false,
       perMachine: false,
+      allowToChangeInstallationDirectory: true,
       installerIcon: `resources/icons/icon.ico`,
       installerHeaderIcon: `resources/icons/icon.ico`,
     },

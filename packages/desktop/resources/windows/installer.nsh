@@ -5,6 +5,12 @@
 ; Only the installer moves, and NSIS rejects a variable that the uninstaller build never sets.
 !ifndef BUILD_UNINSTALLER
   Var /GLOBAL sharedInstallDir
+  ; The data folder the user confirms on the custom page. Empty means "keep the
+  ; existing data-root.json as it is" — an update or a reinstall must never move
+  ; the history on its own. Non-empty is written back as JSON on install.
+  Var DataDir
+  Var DataDirField
+  Var DataDirJson
 !endif
 
 !macro customInit
@@ -25,11 +31,104 @@
   ${EndIf}
 !macroend
 
+!ifndef BUILD_UNINSTALLER
+!include "nsDialogs.nsh"
+
+; A save-location page after the install-directory page: confirm where the
+; app's data (history, memory, the personal space) lives, instead of letting the
+; installer quietly fill C:. An existing data-root.json is preserved unless the
+; user explicitly picks another folder; updates never ask and never move it.
+!macro customPageAfterChangeDir
+  Page custom DataDirPageCreate DataDirPageLeave
+!macroend
+
+Function DataDirPageCreate
+  StrCpy $DataDir ""
+  ${IfNot} ${FileExists} "$APPDATA\ai.phila.gift\data-root.json"
+    StrCpy $DataDir "$APPDATA\ai.phila.gift"
+  ${EndIf}
+
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+
+  ${NSD_CreateLabel} 0 0 100% 12u "数据保存位置"
+  Pop $0
+  ${NSD_CreateLabel} 0 16u 100% 30u "大肥鱼的数据（聊天记录、记忆、私人空间）保存在下面这个文件夹。$\r$\n点“浏览…”可以换到别的盘，避免默认放在 C 盘。已装过的话，不选就保留原来的数据。"
+  Pop $0
+  ${NSD_CreateLabel} 0 50u 100% 12u "数据文件夹："
+  Pop $0
+  ${NSD_CreateDirRequest} 0 64u 76% 13u "$DataDir"
+  Pop $DataDirField
+  ${NSD_CreateBrowseButton} 78% 64u 22% 13u "浏览…"
+  Pop $0
+  ${NSD_OnClick} $0 DataDirBrowse
+  nsDialogs::Show
+FunctionEnd
+
+Function DataDirBrowse
+  ${NSD_GetText} $DataDirField $DataDir
+  ${If} $DataDir == ""
+    StrCpy $DataDir "$APPDATA\ai.phila.gift"
+  ${EndIf}
+  nsDialogs::SelectFolderDialog "选择数据保存位置" "$DataDir"
+  Pop $0
+  ${If} $0 != error
+    ${NSD_SetText} $DataDirField "$0"
+    StrCpy $DataDir "$0"
+  ${EndIf}
+FunctionEnd
+
+Function DataDirPageLeave
+  ${NSD_GetText} $DataDirField $DataDir
+FunctionEnd
+
+; JSON needs "\\" for a path separator, so each "\" in the chosen folder is doubled.
+Function EscapeDataDir
+  StrCpy $DataDirJson ""
+  StrCpy $R5 0
+  StrLen $R6 $DataDir
+  ${Do}
+    ${If} $R5 >= $R6
+      ${ExitDo}
+    ${EndIf}
+    StrCpy $R7 $DataDir 1 $R5
+    ${If} $R7 == "\"
+      StrCpy $DataDirJson "$DataDirJson\\"
+    ${Else}
+      StrCpy $DataDirJson "$DataDirJson$R7"
+    ${EndIf}
+    IntOp $R5 $R5 + 1
+  ${Loop}
+FunctionEnd
+
+Function WriteDataRoot
+  CreateDirectory "$APPDATA\ai.phila.gift"
+  Call EscapeDataDir
+  ClearErrors
+  FileOpen $0 "$APPDATA\ai.phila.gift\data-root.json" w
+  ${If} ${Errors}
+    Return
+  ${EndIf}
+  FileWrite $0 '{$\r$\n  "root": "'
+  FileWrite $0 "$DataDirJson"
+  FileWrite $0 '"$\r$\n}$\r$\n'
+  FileClose $0
+FunctionEnd
+!endif
+
 !macro customInstall
   ; Chromium's sandbox needs read/execute access to the installed runtime files.
   ; https://github.com/electron/electron/issues/49143#issuecomment-3618354787
   nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /grant "*S-1-15-2-2:(OI)(CI)(RX)"'
   Pop $0
+  ; Only write the data folder when the user chose one (or it is a fresh install);
+  ; an empty value means "keep the existing data-root.json untouched".
+  ${If} $DataDir != ""
+    Call WriteDataRoot
+  ${EndIf}
   !insertmacro leaveSharedInstall
 !macroend
 

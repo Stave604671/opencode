@@ -47,12 +47,11 @@ export function Home() {
           `}
         >
           <Show when={!mobile()}>
-            <div class="flex min-h-0 flex-col gap-3">
-              <CompanionHome controller={companion} />
-              <div class="min-h-0 flex-1">
-                <HomeProjects projects={projects} scroll={scroll} />
-              </div>
-            </div>
+            <HomeProjects
+              projects={projects}
+              scroll={scroll}
+              beforeProjects={<CompanionHome controller={companion} />}
+            />
           </Show>
           <HomeSessions sessions={sessions} search={search} scroll={scroll} />
         </div>
