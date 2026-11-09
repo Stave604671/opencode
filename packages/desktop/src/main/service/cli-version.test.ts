@@ -1,6 +1,15 @@
 import { describe, expect, test } from "bun:test"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import path from "node:path"
-import { keptStages, releasedBuild, serviceFile, serviceVersion, shouldRetryEnsure } from "./cli-version"
+import {
+  keptStages,
+  registrationCandidates,
+  releasedBuild,
+  serviceFile,
+  serviceVersion,
+  shouldRetryEnsure,
+} from "./cli-version"
 
 describe("cli-version", () => {
   test.each([
@@ -79,5 +88,47 @@ describe("cli-version", () => {
     { pinned: true, message: "Background service failed to start", expected: false },
   ])("shouldRetryEnsure($message) -> $expected", (input) => {
     expect(shouldRetryEnsure(input.pinned, input.message)).toBe(input.expected)
+  })
+
+  // A bundled CLI keeps its build channel's file name, so a dev version string does not mean `service-dev.json`.
+  // Reading the directory keeps the running service adoptable instead of spawning against the port it holds.
+  test("registrationCandidates lists every registration in an isolated state directory", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "opencode-registration-"))
+    try {
+      const preferred = path.join(directory, "service-dev.json")
+      await writeFile(path.join(directory, "service.json"), JSON.stringify({ pid: process.pid }))
+      await writeFile(preferred, JSON.stringify({ pid: process.pid }))
+      await writeFile(path.join(directory, "service.json.pty-handoff"), "{}")
+      await writeFile(path.join(directory, "service-dev.json.tmp"), "{}")
+
+      expect(registrationCandidates(directory, preferred).sort()).toEqual(
+        [path.join(directory, "service-dev.json"), path.join(directory, "service.json")].sort(),
+      )
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  test("registrationCandidates keeps the preferred name last so a first launch still starts a service", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "opencode-registration-"))
+    try {
+      const preferred = path.join(directory, "service-dev.json")
+      await writeFile(path.join(directory, "service.json"), JSON.stringify({ pid: 1 }))
+
+      expect(registrationCandidates(directory, preferred)).toEqual([path.join(directory, "service.json"), preferred])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  test("registrationCandidates falls back to the preferred name when nothing is registered", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "opencode-registration-"))
+    try {
+      const preferred = path.join(directory, "service.json")
+
+      expect(registrationCandidates(directory, preferred)).toEqual([preferred])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
   })
 })

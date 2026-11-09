@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs"
 import path from "node:path"
 
 export function parseCliVersion(output: string) {
@@ -57,6 +58,34 @@ export function shouldRetryEnsure(pinned: boolean, message: string) {
     message === "Background service failed to start" ||
     message === "Timed out waiting for the background service to start"
   )
+}
+
+/**
+ * The registration files an isolated channel may have to read, most likely first.
+ *
+ * The CLI names its registration after its build channel — `service.json` for the released channels,
+ * `service-<channel>.json` otherwise — while `serviceFile` infers the name from the version string. A bundled CLI that
+ * reports a `0.0.0-dev-*` version but carries a released channel therefore writes `service.json` where the version
+ * guess looks for `service-dev.json`. Every `ensure()` then saw no registration, spawned contender after contender
+ * against the fixed port the healthy service already held, and timed out after two minutes.
+ *
+ * An isolated channel owns one state directory, so the directory itself is the authority: every `service*.json` in
+ * it belongs to the service this app runs. The caller picks the one that answers; `preferred` stays last so a first
+ * launch, with nothing registered yet, still starts a service under the name the version implies.
+ */
+export function registrationCandidates(directory: string, preferred = path.join(directory, "service.json")) {
+  let names: string[]
+  try {
+    names = readdirSync(directory)
+  } catch {
+    return [preferred]
+  }
+
+  const found = names
+    .filter((name) => name === "service.json" || /^service-[^/\\]+\.json$/.test(name))
+    .map((name) => path.join(directory, name))
+
+  return found.includes(preferred) ? found : [...found, preferred]
 }
 
 export function stageName(version: string, arch = process.arch) {

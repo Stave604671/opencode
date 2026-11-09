@@ -45,14 +45,36 @@ export function same(left: Info, right: Info) {
   return left.id === right.id && left.version === right.version && left.url === right.url && left.pid === right.pid
 }
 
+/**
+ * The address a client should dial for a registered service.
+ *
+ * A service started with `--hostname 0.0.0.0` (or `::`) registers the wildcard address it bound, which is not a
+ * destination: connecting to it fails immediately with "address not available". Every probe of such a registration
+ * therefore answered "no service", so `ensure()` spawned contender after contender until it timed out, while the
+ * server was healthy the whole time. Always dial the loopback of the same family instead.
+ */
+export function reachable(url: string) {
+  try {
+    const parsed = new URL(url)
+    if (parsed.hostname === "0.0.0.0") parsed.hostname = "127.0.0.1"
+    else if (parsed.hostname === "::" || parsed.hostname === "[::]") parsed.hostname = "[::1]"
+    else return url
+    // Keep any base path the registration carries; `origin` would drop it.
+    return parsed.pathname === "/" && parsed.search === "" && parsed.hash === "" ? parsed.origin : parsed.href
+  } catch {
+    return url
+  }
+}
+
 /** Ask a registered owner for its health and classify the answer. */
 export async function probeResult(info: Info, timeout = defaultEnsureTiming.requestTimeout) {
+  const url = reachable(info.url)
   const endpoint = {
-    url: info.url,
+    url,
     auth: info.password === undefined ? undefined : { type: "basic", username: "opencode", password: info.password },
   } satisfies Endpoint
   const signal = AbortSignal.timeout(timeout)
-  const result = await fetch(new URL("/api/info", info.url), { headers: headers(endpoint), signal })
+  const result = await fetch(new URL("/api/info", url), { headers: headers(endpoint), signal })
     .then(async (response) => ({
       response,
       body: response.status === 404 ? undefined : ((await response.json()) as unknown),

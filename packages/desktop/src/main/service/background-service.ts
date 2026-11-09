@@ -1,9 +1,10 @@
 import { app } from "electron"
+import { readFile } from "node:fs/promises"
 import { Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import { CHANNEL } from "../constants"
 import { BackgroundServiceState } from "./background-service-state"
 import { cleanStages } from "./cli-stages"
-import { keptStages, serviceFile, serviceVersion, shouldRetryEnsure } from "./cli-version"
+import { keptStages, registrationCandidates, serviceFile, serviceVersion, shouldRetryEnsure } from "./cli-version"
 import { DesktopCli } from "./desktop-cli"
 import { SidecarCredentials } from "./sidecar-credentials"
 import { sidecarProbe } from "./sidecar-probe"
@@ -48,11 +49,18 @@ const connect = Effect.fn("BackgroundService.connect")(function* (mode: "initial
   if (isolated) process.env.XDG_STATE_HOME = app.getPath("userData")
   const client = yield* Effect.promise(() => import("@opencode/client/service"))
 
-  const file = serviceFile({
+  // An isolated channel owns one state directory and one service, so the directory itself says which registration is
+  // live. The version-derived name is wrong whenever the bundled CLI reports a dev version but writes the released
+  // channel's `service.json`; reading the directory keeps such a service adoptable instead of spawning against its port.
+  const stateHome = process.env.XDG_STATE_HOME ?? path.join(app.getPath("home"), ".local", "state")
+  const preferred = serviceFile({
     version: cli.version,
     server: process.env.OPENCODE_DESKTOP_SERVER_CHANNEL,
-    stateHome: process.env.XDG_STATE_HOME ?? path.join(app.getPath("home"), ".local", "state"),
+    stateHome,
   })
+  const file = isolated
+    ? yield* Effect.promise(() => pickRegistration(registrationCandidates(path.join(stateHome, "opencode"), preferred)))
+    : preferred
 
   const ensure = (required = version) =>
     client.Service.ensure({
@@ -125,4 +133,43 @@ function endpoint(url: string | undefined) {
   const parsed = new URL(url)
 
   return { url, hostname: parsed.hostname, port: parsed.port }
+}
+
+/**
+ * The registration whose own service answers, or the first candidate.
+ *
+ * A PID probe cannot stand in for this: on Windows a service started in another session answers its health endpoint
+ * while `process.kill(pid, 0)` fails, which read as "dead" and sent `ensure()` after a service that was already up.
+ * Falling back to the first candidate keeps the name the CLI is most likely to write — the one already on disk, or the
+ * version-derived name on a first launch — so a spawned service is found when it registers.
+ */
+async function pickRegistration(files: readonly string[]) {
+  for (const file of files) if (await answering(file)) return file
+  return files[0]!
+}
+
+async function answering(file: string) {
+  try {
+    const value: unknown = JSON.parse(await readFile(file, "utf8"))
+    if (typeof value !== "object" || value === null) return false
+    const { pid, url, password } = value as { pid?: unknown; url?: unknown; password?: unknown }
+    if (typeof pid !== "number" || typeof url !== "string") return false
+
+    const target = new URL(url)
+    if (target.hostname === "0.0.0.0") target.hostname = "127.0.0.1"
+    else if (target.hostname === "::" || target.hostname === "[::]") target.hostname = "[::1]"
+
+    const response = await fetch(new URL("/api/info", target), {
+      headers:
+        typeof password === "string"
+          ? { authorization: "Basic " + Buffer.from(`opencode:${password}`).toString("base64") }
+          : undefined,
+      signal: AbortSignal.timeout(500),
+    })
+    if (!response.ok) return false
+    const info = (await response.json()) as { pid?: unknown }
+    return info.pid === pid
+  } catch {
+    return false
+  }
 }

@@ -3,7 +3,7 @@ export * as PtyHandoff from "./pty-handoff.js"
 import type { PersistentPty } from "@opencode/schema/persistent-pty"
 import { readFile, rename, rm, writeFile } from "node:fs/promises"
 import type { Info } from "./service.js"
-import { headers } from "./service-probe.js"
+import { headers, reachable } from "./service-probe.js"
 
 type Sidecar = {
   readonly source: Pick<Info, "id" | "pid" | "url">
@@ -19,10 +19,12 @@ export async function prepare(file: string, info: Info, timeout: number) {
   const existing = await read(file)
   if (existing !== undefined && existing.expiresAt > Date.now() && same(existing.source, info)) return
   const { OpenCode } = await import("./promise/index.js")
+  // A service bound to a wildcard address registers it verbatim; dial the loopback instead.
+  const url = reachable(info.url)
   const client = OpenCode.make({
-    baseUrl: info.url,
+    baseUrl: url,
     headers: headers({
-      url: info.url,
+      url,
       auth: info.password === undefined ? undefined : { type: "basic", username: "opencode", password: info.password },
     }),
   })
