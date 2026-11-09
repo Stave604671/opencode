@@ -4,7 +4,7 @@ import { app, BrowserWindow, Menu, screen, type MenuItemConstructorOptions } fro
 import type { PetActivity, PetSnapshot, PetSpeech, PetState } from "../preload/types"
 import { getLastFocusedWindow, setAppQuitting } from "./windows"
 import { openPersonaWindow } from "./persona"
-import { appendWorklog, readDnd, writeDnd } from "./gift"
+import { appendWorklog, readCompanionState, readDnd, writeDnd } from "./gift"
 import { CHANNEL } from "./constants"
 import { keepOwnBackground } from "./windows/appearance"
 import { getStore } from "./storage/store"
@@ -510,7 +510,16 @@ function showPetMenu() {
     { label: "大", type: "radio", checked: petSize === "large", click: () => setPetSize("large") },
   ]
   const dndItem: MenuItemConstructorOptions[] = CHANNEL === "gift" ? [{ label: "勿扰", submenu: dndMenu() }] : []
+  const state = CHANNEL === "gift" ? readCompanionState() : undefined
+  const statusItem: MenuItemConstructorOptions[] = state
+    ? [
+        { label: `大肥鱼 · 亲密 ${state.display} / 100（${state.phase}）`, enabled: false },
+        { label: `心情：${state.mood}${state.busyUntil > Date.now() ? "（刚说了在忙）" : ""}`, enabled: false },
+        { type: "separator" },
+      ]
+    : []
   Menu.buildFromTemplate([
+    ...statusItem,
     { label: "打开工作窗口", click: () => focusMainWindow() },
     { label: "编辑性格…", click: () => openPersonaWindow() },
     { label: "宠物尺寸", submenu: sizeMenu },
@@ -547,12 +556,16 @@ export function sayInPet(speech: PetSpeech) {
   const win = petWindow
   if (!win || win.isDestroyed() || !win.isVisible()) return false
 
+  const tone = speech?.tone === "error" ? "error" : speech?.tone === "info" ? "info" : "done"
+  // A companion reach-out carries her current affinity as a small tail; task
+  // completions and errors stay exactly as they are.
+  const baseDetail = typeof speech?.detail === "string" && speech.detail.trim() ? speech.detail.trim().slice(0, 120) : null
+  const hint = tone === "info" ? readCompanionState() : undefined
   const text: PetSpeech = {
     id: String(speech?.id ?? "").slice(0, 64) || String(Date.now()),
     title: String(speech?.title ?? "").trim().slice(0, 120) || "…",
-    detail:
-      typeof speech?.detail === "string" && speech.detail.trim() ? speech.detail.trim().slice(0, 120) : null,
-    tone: speech?.tone === "error" ? "error" : speech?.tone === "info" ? "info" : "done",
+    detail: [baseDetail, hint ? `亲密 ${hint.display}` : null].filter(Boolean).join(" · ") || null,
+    tone,
   }
 
   // The window is created lazily, so the first notification of a session can

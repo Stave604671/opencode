@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin"
 import { Database } from "bun:sqlite"
 import { randomUUID } from "node:crypto"
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs"
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
 const TICK_MS = 60_000
@@ -11,6 +11,10 @@ const EVENT_LIMIT = 500
 const RECALL_LIMIT = 6
 /** Title prefix of the companion's own daily conversation, so the glance can skip it. */
 const HOME_TITLE = "大肥鱼 · "
+/** Affinity is stored 0..1000 and shown to the user as 0..100. */
+const AFFINITY_MAX = 1000
+/** Saying "在忙 / 别烦" buys this much silence before the pet may speak again. */
+const BUSY_MS = 3 * 60 * MINUTE
 
 const latest = new Map()
 let database
@@ -274,6 +278,32 @@ export default Plugin.define({
           return trash(input, context)
         },
       })
+
+      tools.add({
+        name: "schedule_next_chat",
+        description:
+          "决定下一次主动找主人的间隔（分钟）。结合热力图、主人是否在忙、上次是否被忽略来定；想更主动就短一点，想识趣就长一点。",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            minutes: { type: "number", description: "多少分钟后再主动找主人（5–720）" },
+            reason: { type: "string", description: "为什么选这个间隔，一句话" },
+          },
+          required: ["minutes"],
+        },
+        output: {
+          type: "object",
+          properties: { minutes: { type: "number" } },
+          required: ["minutes"],
+        },
+        options: { codemode: false },
+        async execute(input) {
+          const minutes = Math.max(5, Math.min(720, Math.round(Number(read(input, "minutes")) || 30)))
+          if (database) stateSet(database, "next_proactive_at", Date.now() + minutes * MINUTE)
+          return { output: { minutes }, content: `好，${minutes} 分钟后再看。` }
+        },
+      })
     })
 
     await ctx.tool.hook("execute.before", (event) => {
@@ -293,8 +323,23 @@ export default Plugin.define({
         .query("INSERT INTO events (session_id, role, text, created_at) VALUES (?, ?, ?, ?)")
         .run(event.sessionID, "user", text, at)
       database.query("DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY id DESC LIMIT ?)").run(EVENT_LIMIT)
-      stateSet(database, "affinity", Math.min(1000, Number(stateGet(database, "affinity", 0)) + 1))
       stateSet(database, "last_user_at", at)
+
+      // Affinity reacts to how the user engages, not just to another message:
+      // answering a recent reach-out counts more, and "I'm busy" buys silence.
+      const recentProactive = Number(stateGet(database, "last_proactive_at", 0))
+      const answered =
+        recentProactive > 0 &&
+        stateGet(database, "last_proactive_replied", "") === "0" &&
+        at - recentProactive <= 2 * 60 * MINUTE
+      if (answered) stateSet(database, "last_proactive_replied", "1")
+      if (busySignal(text)) {
+        stateSet(database, "busy_until", at + BUSY_MS)
+        affinityAdd(database, -3)
+      } else {
+        affinityAdd(database, answered ? 5 : 2)
+      }
+      stateSet(database, "ignored_streak", 0)
       observeActivity(new Date(at).getHours())
     })
 
@@ -302,6 +347,10 @@ export default Plugin.define({
       event.system.push({
         type: "text",
         text: "安全规则：删除文件或目录只能用 trash 工具（会进回收站），不要用 shell 的 rm/del/Remove-Item；不要修改系统目录或程序目录；修改前会保留备份；危险命令会被拒绝。",
+      })
+      event.system.push({
+        type: "text",
+        text: "情绪规则：心情和亲密度只影响你说话的语气和主动搭话的频率；永远不影响工作质量，不拒绝任务，不违反上面的安全规则。不高兴的时候就少说话、识趣一点，而不是甩脸子或搞破坏。",
       })
       const query = latest.get(event.sessionID)
       const hits = query ? recall(database, query) : []
@@ -452,12 +501,69 @@ function score(row, tokens, at) {
   return value
 }
 
+function affinityGet(db) {
+  return Number(stateGet(db, "affinity", 0))
+}
+
+function affinityPhase(db) {
+  const affinity = affinityGet(db)
+  return affinity < 200 ? "陌生" : affinity < 500 ? "熟悉" : affinity < 800 ? "亲密" : "依赖"
+}
+
+/** Change affinity, clamp it, refresh the mood it implies, and mirror it for the UI. */
+function affinityAdd(db, delta) {
+  const next = Math.max(0, Math.min(AFFINITY_MAX, affinityGet(db) + delta))
+  stateSet(db, "affinity", next)
+  refreshMood(db)
+  writeCompanionState(db)
+}
+
+/** A mood derived from real signals, not just stored: replies, being ignored, the hour. */
+function refreshMood(db) {
+  const at = Date.now()
+  const lastUser = Number(stateGet(db, "last_user_at", 0))
+  const ignored = Number(stateGet(db, "ignored_streak", 0))
+  const hour = new Date(at).getHours()
+  const mood =
+    ignored >= 2
+      ? "有点失落"
+      : lastUser > 0 && at - lastUser < 30 * MINUTE
+        ? "开心"
+        : hour >= 23 || hour < 7
+          ? "困了"
+          : lastUser > 0 && at - lastUser > 2 * DAY
+            ? "有点想你"
+            : "平静"
+  stateSet(db, "mood", mood)
+  return mood
+}
+
+/** A file copy the desktop reads for its right-click status line; best-effort. */
+function writeCompanionState(db) {
+  if (!privateDir) return
+  try {
+    const affinity = affinityGet(db)
+    const state = {
+      affinity,
+      display: Math.round(affinity / 10),
+      phase: affinityPhase(db),
+      mood: stateGet(db, "mood", "平静"),
+      busyUntil: Number(stateGet(db, "busy_until", 0)) || 0,
+      updatedAt: Date.now(),
+    }
+    mkdirSync(privateDir, { recursive: true })
+    writeFileSync(path.join(privateDir, "state.json"), JSON.stringify(state, null, 2) + "\n", "utf8")
+  } catch {
+    // The status mirror must never take the scheduler down with it.
+  }
+}
+
 function stateLine(db) {
-  const affinity = Number(stateGet(db, "affinity", 0))
-  const phase = affinity < 200 ? "陌生" : affinity < 500 ? "熟悉" : affinity < 800 ? "亲密" : "依赖"
+  const affinity = affinityGet(db)
+  const phase = affinityPhase(db)
   const mood = stateGet(db, "mood", "平静")
   const time = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
-  return `现在：${time}；心情：${mood}；亲密度：${affinity}（${phase}）。`
+  return `现在：${time}；心情：${mood}；亲密度：${Math.round(affinity / 10)}/100（${phase}）。`
 }
 
 function startScheduler(ctx, db) {
@@ -479,22 +585,60 @@ function startScheduler(ctx, db) {
       const day = localDay(new Date())
       const hour = new Date().getHours()
 
-      // Proactive chit-chat: only during a learned active hour, never inside a
-      // do-not-disturb window, and only once the user has gone quiet for a while.
-      if (!dndActive() && isActiveHour(hour)) {
-        const next = Number(stateGet(db, "next_proactive_at", 0)) || at + random(30, 90) * MINUTE
-        if (at >= next) {
-          const lastUser = Number(stateGet(db, "last_user_at", 0))
-          if (lastUser > 0 && at - lastUser >= 20 * MINUTE) {
-            await say(
-              ctx,
-              db,
-              "（你突然想起他/她。主动说一句自然的话，别问“在吗”，别客服腔，别解释你是 AI。）",
-              "主动想起你",
-              "proactive",
-            )
+      // Daily decay + mood refresh: a long silence slowly cools the relationship
+      // without ever spiking down. Runs at most once a day.
+      if (stateGet(db, "last_decay", "") !== day) {
+        const lastUser = Number(stateGet(db, "last_user_at", 0))
+        if (lastUser > 0 && at - lastUser > 3 * DAY) affinityAdd(db, -3)
+        refreshMood(db)
+        writeCompanionState(db)
+        stateSet(db, "last_decay", day)
+      }
+
+      const dnd = dndActive()
+      const busy = Number(stateGet(db, "busy_until", 0)) > at
+
+      // P1: a do-not-disturb window or a plain "I'm busy" is a hard stop — no
+      // greeting, no chit-chat. (Reflection and the diary are silent, below.)
+      if (!dnd && !busy) {
+        // P2: the first time 大肥鱼 wakes up today, greet like a secretary coming in.
+        if (stateGet(db, "last_greet", "") !== day) {
+          await say(
+            ctx,
+            db,
+            `（新的一天，你刚坐过来。像秘书上线一样打个招呼：看今天是星期几、昨天有没有没解决的事，简短问一句，别客套。）${heatSummary()}`,
+            "上线问候",
+            "greet",
+          )
+          stateSet(db, "last_greet", day)
+          stateSet(db, "next_proactive_at", at + baselineInterval(hour) * MINUTE)
+          writeCompanionState(db)
+        } else if (isActiveHour(hour)) {
+          // P3: only in an hour the user actually works, on the interval the model
+          // or the baseline set. No fixed "quiet for 20 minutes" gate any more.
+          const next = Number(stateGet(db, "next_proactive_at", 0)) || at + baselineInterval(hour) * MINUTE
+          if (at >= next) {
+            const lastProactive = Number(stateGet(db, "last_proactive_at", 0))
+            const ignored =
+              lastProactive > 0 &&
+              stateGet(db, "last_proactive_replied", "") === "0" &&
+              at - lastProactive > 45 * MINUTE
+            if (ignored) {
+              // P4: an unanswered reach-out makes 大肥鱼 back off, not nag.
+              const streak = Number(stateGet(db, "ignored_streak", 0)) + 1
+              stateSet(db, "ignored_streak", streak)
+              stateSet(db, "last_proactive_replied", "ignored")
+              affinityAdd(db, -2)
+              const backoff = Math.min(360, baselineInterval(hour) * 2 ** Math.min(streak, 4))
+              stateSet(db, "next_proactive_at", at + backoff * MINUTE)
+            } else {
+              await say(ctx, db, proactivePrompt(db, hour), "主动想起你", "proactive")
+              stateSet(db, "last_proactive_at", at)
+              stateSet(db, "last_proactive_replied", "0")
+              stateSet(db, "next_proactive_at", at + baselineInterval(hour) * MINUTE)
+              writeCompanionState(db)
+            }
           }
-          stateSet(db, "next_proactive_at", at + random(30, 150) * MINUTE)
         }
       }
 
@@ -592,6 +736,31 @@ function isActiveHour(hour) {
   const peak = Math.max(...vitality, 0)
   if (peak <= 0) return hour >= 8 && hour < 23
   return vitality[hour] >= Math.max(1, peak * 0.1)
+}
+
+/** A short read of the learned day: where the user's peak hours are. */
+function heatSummary() {
+  const peak = Math.max(...vitality, 0)
+  if (peak <= 0) return ""
+  const active = vitality.flatMap((value, hour) => (value >= Math.max(1, peak * 0.1) ? [hour] : []))
+  return active.length === 0 ? "" : `（主人平时的活跃时段大概是 ${active.join("、")} 点，别在这些点以外硬找。）`
+}
+
+/** How long to wait before the next reach-out: eager in active hours, patient in lulls. */
+function baselineInterval(hour) {
+  return isActiveHour(hour) ? random(10, 35) : random(45, 120)
+}
+
+function proactivePrompt(db, hour) {
+  const lastUser = Number(stateGet(db, "last_user_at", 0))
+  const quiet = lastUser > 0 ? Math.round((Date.now() - lastUser) / MINUTE) : 0
+  const gap = quiet >= 60 ? `主人已经 ${Math.round(quiet / 60)} 小时没动静了` : "主人刚忙完一阵"
+  return `（你突然想起他/她。现在是 ${hour} 点，${gap}。${heatSummary()}主动说一句自然的话，别问“在吗”，别客服腔，别解释你是 AI。想隔久一点再找他，可以调用 schedule_next_chat 定下一次。）`
+}
+
+/** Whether the user just told 大肥鱼 to stay quiet for a while. */
+function busySignal(text) {
+  return /在忙|忙呢|忙啊|别吵|别烦|先不聊|先别|等会|待会|赶工|专注|别打扰|勿扰|忙完再/.test(text)
 }
 
 /** Fold one observed prompt into the vitality chart and persist it. */

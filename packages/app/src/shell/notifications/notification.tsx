@@ -40,7 +40,7 @@ function isSessionUnread(session?: Pick<SessionInfo, "time">) {
  * of the three just finished, so chit-chat may pop the bubble while the other two
  * stay silent.
  */
-function companionKind(messages: unknown): "proactive" | "reflect" | "diary" | null {
+function companionKind(messages: unknown): "proactive" | "greet" | "reflect" | "diary" | null {
   if (!Array.isArray(messages)) return null
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
@@ -48,7 +48,7 @@ function companionKind(messages: unknown): "proactive" | "reflect" | "diary" | n
     const metadata = (message as { metadata?: unknown }).metadata
     if (!metadata || typeof metadata !== "object") continue
     const kind = (metadata as { companion?: unknown }).companion
-    if (kind === "proactive" || kind === "reflect" || kind === "diary") return kind
+    if (kind === "proactive" || kind === "greet" || kind === "reflect" || kind === "diary") return kind
   }
   return null
 }
@@ -251,7 +251,7 @@ export function createServerNotificationState(input: {
       const messages = input.data.session.message.list(sessionID)
       const companion = companionKind(messages)
       if (companion) {
-        if (companion === "proactive" && settings.notifications.agent()) {
+        if ((companion === "proactive" || companion === "greet") && settings.notifications.agent()) {
           const line = summarizeReply(lastReplyText(messages)) ?? language.t("notification.speech.doneUnknown")
           void input.coordinator.system(`${input.key}\0${eventID}`, () =>
             platform.notify(line, undefined, () => openNotificationSession(tabs, input.key, sessionID), "info"),
