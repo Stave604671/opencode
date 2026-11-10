@@ -47,7 +47,6 @@ contextBridge.exposeInMainWorld("electron", {
     removeLocalModel: (providerID: string, modelID: string) =>
       ipcRenderer.invoke("gift-remove-local-model", providerID, modelID),
     removeLocalProvider: (providerID: string) => ipcRenderer.invoke("gift-remove-local-provider", providerID),
-    listLocalProviders: () => ipcRenderer.invoke("gift-list-local-providers"),
     listImportableProviders: () => ipcRenderer.invoke("gift-list-importable-providers"),
     importLocalProviders: () => ipcRenderer.invoke("gift-import-local-providers"),
     testLocalModel: (baseURL: string, apiKey: string) => ipcRenderer.invoke("gift-test-local-model", baseURL, apiKey),

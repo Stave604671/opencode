@@ -59,20 +59,10 @@ export const SettingsProviders: Component<{
     credentialID?: string
     renaming?: string
     held?: ProviderItem[]
-    /** Providers the gift declares in its own config; they stay listed without a stored key. */
-    owned: string[]
   }>({
     disconnecting: {},
     consoleExpanded: false,
-    owned: [],
   })
-
-  // Endpoints the gift manages have no key to revoke, so "disconnect" has to delete the endpoint.
-  if (platform.listLocalProviders)
-    void platform
-      .listLocalProviders()
-      .then((ids) => setState("owned", ids))
-      .catch(() => setState("owned", []))
 
   const updateDisconnecting = (ids: string[], status: "removing" | "removed" | "absent" | undefined) =>
     setState("disconnecting", (current) => ({
@@ -224,15 +214,15 @@ export const SettingsProviders: Component<{
   }
 
   const canDisconnect = (item: ProviderItem) => {
-    // A provider the gift declares itself holds its endpoint in the gift's config, not in a
-    // credential, so it must stay removable: disconnecting deletes the endpoint.
-    if (state.owned.includes(item.id)) return true
     const current = integration(item)
 
-    if (current) return current.connections.some((connection) => connection.type === "credential")
+    if (current?.connections.some((connection) => connection.type === "credential")) return true
+    // Every endpoint declared in a config file — the gift's own or the user's — is removable:
+    // disconnecting cuts the entry out of that file, models included. Environment connections
+    // are the only ones with nothing to delete.
     const currentSource = source(item)
 
-    return currentSource !== "env" && currentSource !== "config"
+    return currentSource === "config" || currentSource === "custom"
   }
 
   const canManageAccounts = (item: ProviderItem) => providerAccounts(integration(item)).length > 0
@@ -246,10 +236,10 @@ export const SettingsProviders: Component<{
     updateDisconnecting(ids, "removing")
     const location = props.directory ? { directory: props.directory } : undefined
 
-    // The gift's own endpoints live in its config rather than in a credential, so revoking a key
-    // alone leaves the provider listed with its base URL and models intact. Those are deleted.
+    // A config-declared endpoint has no key to revoke: revoking nothing would leave it listed with
+    // its base URL and models intact, so the entry itself is deleted from whichever file holds it.
     const dropEndpoint = async (providerID: string) => {
-      if (!state.owned.includes(providerID) || !platform.removeLocalProvider) return false
+      if (!platform.removeLocalProvider) return false
 
       return platform.removeLocalProvider(providerID).catch(() => false)
     }

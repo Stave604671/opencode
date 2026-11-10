@@ -106,9 +106,7 @@ type PlatformBase = {
   writeLocalModel?(input: LocalModelInput): Promise<boolean>
   removeLocalModel?(providerID: string, modelID: string): Promise<boolean>
   removeLocalProvider?(providerID: string): Promise<boolean>
-  /** Provider ids the gift itself declares; removing one deletes its endpoint, not just a key. */
-  listLocalProviders?(): Promise<string[]>
-  /** Endpoints declared in the user's own opencode config, which the gift cannot edit in place. */
+  /** Endpoints declared in the user's own opencode config, which removal edits in place. */
   listImportableProviders?(): Promise<Array<{ providerID: string; baseURL: string; models: number }>>
   importLocalProviders?(): Promise<number>
   testLocalModel?(baseURL: string, apiKey: string): Promise<{ ok: boolean; models: LocalProbeModel[]; error?: string }>

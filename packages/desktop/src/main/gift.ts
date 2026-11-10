@@ -286,7 +286,6 @@ export function registerGiftIpc() {
     removeLocalModel(providerID, modelID),
   )
   ipcMain.handle("gift-remove-local-provider", (_event, providerID: unknown) => removeLocalProvider(providerID))
-  ipcMain.handle("gift-list-local-providers", () => listLocalProviders())
   ipcMain.handle("gift-list-importable-providers", () => listImportableProviders())
   ipcMain.handle("gift-import-local-providers", () => importLocalProviders())
   ipcMain.handle("gift-test-local-model", (_event, baseURL: unknown, apiKey: unknown) => testLocalModel(baseURL, apiKey))
@@ -705,22 +704,14 @@ function matchBrace(text: string, open: number) {
   return -1
 }
 
-/** Every provider id the gift declares in its own opencode.json, whether or not it lists models. */
-export function listLocalProviders(): string[] {
-  if (CHANNEL !== "gift") return []
-  const settings = readSettings()
-  if (!settings || !isRecord(settings.providers)) return []
-  return Object.keys(settings.providers).filter(isManagedProvider)
-}
-
 export type LocalProbe = { ok: boolean; models: Array<{ id: string; context?: number }>; error?: string }
 
 export type ImportableProvider = { providerID: string; baseURL: string; models: number }
 
 /**
- * Endpoints already declared in the user's own opencode config, which the gift app reads but
- * cannot edit from the app. Importing copies them into the gift's config, where every field
- * becomes editable; the source file is only ever read.
+ * The user's own opencode config, which the gift also reads. Importing copies an endpoint into the
+ * gift's config, where every field is editable; removing an endpoint cuts it out of this file too,
+ * because leaving it there would bring the endpoint straight back on the next read.
  */
 function legacyConfigFiles() {
   // Their own opencode keeps its global config under the home directory; XDG_CONFIG_HOME is only
