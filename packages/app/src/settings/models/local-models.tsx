@@ -23,13 +23,23 @@ export function SettingsLocalModels() {
 
   const [entries, setEntries] = createSignal<LocalModelEntry[]>([])
   const [confirm, setConfirm] = createSignal<string | undefined>(undefined)
+  const [importable, setImportable] = createSignal<Array<{ providerID: string; baseURL: string; models: number }>>([])
 
   const reload = () => {
     void platform.getLocalModels?.().then(setEntries).catch(() => setEntries([]))
+    void platform
+      .listImportableProviders?.()
+      .then(setImportable)
+      .catch(() => setImportable([]))
   }
   if (enabled()) reload()
 
   const providers = createMemo(() => [...new Set(entries().map((entry) => entry.providerID))])
+
+  async function importProviders() {
+    await platform.importLocalProviders?.()
+    reload()
+  }
 
   function open(entry?: LocalModelEntry) {
     void dialog.push(
@@ -126,6 +136,19 @@ export function SettingsLocalModels() {
               </For>
             </div>
           </Show>
+        </Show>
+
+        <Show when={importable().length > 0}>
+          <div class="flex flex-wrap items-center gap-2">
+            <Button variant="ghost-muted" size="small" onClick={() => void importProviders()}>
+              {language.t("settings.localModels.import")}
+            </Button>
+            <span class="min-w-0 truncate text-11-regular text-v2-text-text-muted">
+              {importable()
+                .map((item) => item.providerID)
+                .join(", ")}
+            </span>
+          </div>
         </Show>
       </div>
 

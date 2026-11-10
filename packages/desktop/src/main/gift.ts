@@ -271,6 +271,8 @@ export function registerGiftIpc() {
     removeLocalModel(providerID, modelID),
   )
   ipcMain.handle("gift-remove-local-provider", (_event, providerID: unknown) => removeLocalProvider(providerID))
+  ipcMain.handle("gift-list-importable-providers", () => listImportableProviders())
+  ipcMain.handle("gift-import-local-providers", () => importLocalProviders())
   ipcMain.handle("gift-test-local-model", (_event, baseURL: unknown, apiKey: unknown) => testLocalModel(baseURL, apiKey))
   ipcMain.handle("gift-choose-data-dir", async () => {
     if (CHANNEL !== "gift") return null
@@ -433,6 +435,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** The built-in OpenAI-compatible providers the gift can point at a user's endpoint. */
 const LOCAL_PROVIDERS = ["vllm", "lmstudio", "ollama"] as const
+/** Custom endpoints have no built-in plugin, so their config entry must name the package. */
+const CUSTOM_PROVIDER_PACKAGE = "@ai-sdk/openai-compatible"
+const PROVIDER_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/i
+const isBuiltinProvider = (id: string) => (LOCAL_PROVIDERS as readonly string[]).includes(id)
+/** A provider the gift may manage: one of the built-ins, or a user-named compatible endpoint. */
+const isManagedProvider = (id: string) => isBuiltinProvider(id) || PROVIDER_ID.test(id)
 
 export type LocalModelEntry = {
   providerID: string
@@ -477,14 +485,11 @@ function readSettings(): Record<string, unknown> | undefined {
  * on its config entry. Returns a new document, or undefined when the input is unusable.
  */
 export function mergeLocalModel(settings: Record<string, unknown>, input: LocalModelSave): Record<string, unknown> | undefined {
-  const providerID =
-    typeof input.providerID === "string" && (LOCAL_PROVIDERS as readonly string[]).includes(input.providerID)
-      ? input.providerID
-      : "vllm"
+  const providerID = typeof input.providerID === "string" ? input.providerID.trim() : ""
   const baseURL = typeof input.baseURL === "string" ? input.baseURL.trim() : ""
   const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : ""
   const modelID = typeof input.modelID === "string" ? input.modelID.trim() : ""
-  if (!baseURL || !modelID) return undefined
+  if (!isManagedProvider(providerID) || !baseURL || !modelID) return undefined
 
   const providers = isRecord(settings.providers) ? { ...(settings.providers as Record<string, unknown>) } : {}
   const provider = isRecord(providers[providerID]) ? { ...(providers[providerID] as Record<string, unknown>) } : {}
@@ -492,6 +497,10 @@ export function mergeLocalModel(settings: Record<string, unknown>, input: LocalM
   providerSettings.baseURL = baseURL
   if (apiKey) providerSettings.apiKey = apiKey
   provider.settings = providerSettings
+  if (!isBuiltinProvider(providerID)) {
+    if (typeof provider.name !== "string" || !provider.name) provider.name = providerID
+    if (typeof provider.package !== "string" || !provider.package) provider.package = CUSTOM_PROVIDER_PACKAGE
+  }
 
   const models = isRecord(provider.models) ? { ...(provider.models as Record<string, unknown>) } : {}
   const model = isRecord(models[modelID]) ? { ...(models[modelID] as Record<string, unknown>) } : {}
@@ -524,16 +533,16 @@ export function writeLocalModel(input: unknown): boolean {
   return true
 }
 
-/** The local/OpenAI-compatible providers and their configured models, from opencode.json. */
+/** Every OpenAI-compatible endpoint and its configured models, from the gift's opencode.json. */
 export function readLocalModels(): LocalModelEntry[] {
   if (CHANNEL !== "gift") return []
   const settings = readSettings()
   if (!settings) return []
   const providers = isRecord(settings.providers) ? (settings.providers as Record<string, unknown>) : {}
   const entries: LocalModelEntry[] = []
-  for (const providerID of LOCAL_PROVIDERS) {
-    if (!isRecord(providers[providerID])) continue
-    const provider = providers[providerID] as Record<string, unknown>
+  for (const [providerID, value] of Object.entries(providers)) {
+    if (!isManagedProvider(providerID) || !isRecord(value)) continue
+    const provider = value
     const settingsOf = isRecord(provider.settings) ? provider.settings : {}
     const models = isRecord(provider.models) ? provider.models : {}
     const baseURL = typeof settingsOf.baseURL === "string" ? settingsOf.baseURL : ""
@@ -581,10 +590,9 @@ export function removeLocalModel(providerID: unknown, modelID: unknown): boolean
   return true
 }
 
-/** Only the local providers the gift itself manages; built-in providers are out of reach here. */
+/** Only the endpoints the gift itself manages; built-in cloud providers are out of reach here. */
 export function removeLocalProvider(providerID: unknown): boolean {
-  if (CHANNEL !== "gift" || typeof providerID !== "string" || !(LOCAL_PROVIDERS as readonly string[]).includes(providerID))
-    return false
+  if (CHANNEL !== "gift" || typeof providerID !== "string" || !isManagedProvider(providerID)) return false
   const settings = readSettings()
   if (!settings) return false
   const providers = isRecord(settings.providers) ? { ...(settings.providers as Record<string, unknown>) } : {}
@@ -599,6 +607,148 @@ export function removeLocalProvider(providerID: unknown): boolean {
 }
 
 export type LocalProbe = { ok: boolean; models: Array<{ id: string; context?: number }>; error?: string }
+
+export type ImportableProvider = { providerID: string; baseURL: string; models: number }
+
+/**
+ * Endpoints already declared in the user's own opencode config, which the gift app reads but
+ * cannot edit from the app. Importing copies them into the gift's config, where every field
+ * becomes editable; the source file is only ever read.
+ */
+function legacyConfigFiles() {
+  const base = process.env.XDG_CONFIG_HOME || path.join(app.getPath("home"), ".config")
+  const dir = path.join(base, "opencode")
+  return ["opencode.json", "opencode.jsonc"].map((name) => path.join(dir, name))
+}
+
+/** Parse a JSONC config: comments and trailing commas are legal there but not in JSON.parse. */
+function readLooseConfig(file: string): Record<string, unknown> | undefined {
+  if (!existsSync(file)) return undefined
+  try {
+    const text = readFileSync(file, "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/(^|[^:"])\/\/[^\n\r]*/g, "$1")
+      .replace(/,(\s*[}\]])/g, "$1")
+    const raw = JSON.parse(text)
+    return isRecord(raw) ? raw : undefined
+  } catch {
+    return undefined
+  }
+}
+
+type LegacyProvider = {
+  providerID: string
+  baseURL: string
+  apiKey?: string
+  raw: Record<string, unknown>
+}
+
+function legacyProviders(): LegacyProvider[] {
+  const found = new Map<string, LegacyProvider>()
+  const disabled = new Set<string>()
+  for (const file of legacyConfigFiles()) {
+    const config = readLooseConfig(file)
+    if (!config) continue
+    if (Array.isArray(config.disabled_providers))
+      for (const id of config.disabled_providers) if (typeof id === "string") disabled.add(id)
+    // `provider` is the V1 spelling; `providers` is current. Both may carry a custom endpoint.
+    for (const source of [config.provider, config.providers]) {
+      if (!isRecord(source)) continue
+      for (const [providerID, value] of Object.entries(source)) {
+        if (found.has(providerID) || disabled.has(providerID) || !isRecord(value)) continue
+        const options = isRecord(value.options) ? value.options : {}
+        const settingsOf = isRecord(value.settings) ? value.settings : {}
+        const baseURL =
+          typeof options.baseURL === "string"
+            ? options.baseURL
+            : typeof settingsOf.baseURL === "string"
+              ? settingsOf.baseURL
+              : ""
+        if (!baseURL.trim()) continue
+        const apiKey =
+          typeof options.apiKey === "string"
+            ? options.apiKey
+            : typeof settingsOf.apiKey === "string"
+              ? settingsOf.apiKey
+              : undefined
+        found.set(providerID, { providerID, baseURL: baseURL.trim(), apiKey, raw: value })
+      }
+    }
+  }
+  return [...found.values()]
+}
+
+function convertProvider(item: LegacyProvider): Record<string, unknown> {
+  const models = isRecord(item.raw.models) ? item.raw.models : {}
+  const converted: Record<string, unknown> = {}
+  for (const [modelID, value] of Object.entries(models)) {
+    if (!isRecord(value)) continue
+    const model: Record<string, unknown> = { ...value }
+    // V1 spelled capabilities as top-level flags; the config schema wants one record.
+    delete model.attachment
+    delete model.modalities
+    delete model.reasoning
+    delete model.tools
+    if (!isRecord(model.capabilities)) {
+      const input =
+        isRecord(value.modalities) && Array.isArray(value.modalities.input)
+          ? value.modalities.input.filter((entry): entry is string => typeof entry === "string")
+          : []
+      model.capabilities = {
+        tools: value.tools !== false,
+        input: input.length > 0 ? input : ["text"],
+        output: ["text"],
+        ...(value.reasoning === true ? { reasoning: { supported: true } } : {}),
+      }
+    }
+    converted[modelID] = model
+  }
+  const settingsOf: Record<string, unknown> = { baseURL: item.baseURL }
+  if (item.apiKey) settingsOf.apiKey = item.apiKey
+  return {
+    name: typeof item.raw.name === "string" && item.raw.name ? item.raw.name : item.providerID,
+    package:
+      typeof item.raw.package === "string"
+        ? item.raw.package
+        : typeof item.raw.npm === "string"
+          ? item.raw.npm
+          : CUSTOM_PROVIDER_PACKAGE,
+    settings: settingsOf,
+    ...(Object.keys(converted).length > 0 ? { models: converted } : {}),
+  }
+}
+
+/** The endpoints in the user's config that the gift does not know about yet. */
+export function listImportableProviders(): ImportableProvider[] {
+  if (CHANNEL !== "gift") return []
+  const settings = readSettings()
+  const providers = settings && isRecord(settings.providers) ? (settings.providers as Record<string, unknown>) : {}
+  return legacyProviders().flatMap((item) => {
+    if (!isManagedProvider(item.providerID) || item.providerID in providers) return []
+    const models = isRecord(item.raw.models) ? Object.keys(item.raw.models).length : 0
+    return [{ providerID: item.providerID, baseURL: item.baseURL, models }]
+  })
+}
+
+export function importLocalProviders(): number {
+  if (CHANNEL !== "gift") return 0
+  const settings = readSettings()
+  if (!settings) return 0
+  const providers = isRecord(settings.providers) ? { ...(settings.providers as Record<string, unknown>) } : {}
+  let imported = 0
+  for (const item of legacyProviders()) {
+    if (!isManagedProvider(item.providerID) || item.providerID in providers) continue
+    providers[item.providerID] = convertProvider(item)
+    imported += 1
+  }
+  if (imported === 0) return 0
+  writeIfChanged(
+    path.join(app.getPath("userData"), "opencode.json"),
+    JSON.stringify({ ...settings, providers }, null, 2) + "\n",
+    "localProvider.import",
+  )
+  return imported
+}
 
 /** Reach an OpenAI-compatible endpoint from the main process (no renderer CORS) and list its models. */
 export async function testLocalModel(baseURL: unknown, apiKey: unknown): Promise<LocalProbe> {

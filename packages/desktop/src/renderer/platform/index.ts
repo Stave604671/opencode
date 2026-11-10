@@ -38,6 +38,8 @@ export function createDesktopPlatform(api: ElectronAPI, windowState: DesktopWind
     writeLocalModel: (input) => window.electron.gift.writeLocalModel(input),
     removeLocalModel: (providerID, modelID) => window.electron.gift.removeLocalModel(providerID, modelID),
     removeLocalProvider: (providerID) => window.electron.gift.removeLocalProvider(providerID),
+    listImportableProviders: () => window.electron.gift.listImportableProviders(),
+    importLocalProviders: () => window.electron.gift.importLocalProviders(),
     testLocalModel: (baseURL, apiKey) => window.electron.gift.testLocalModel(baseURL, apiKey),
     logGiftAction: (entry) => window.electron.gift.log(entry),
     notify: createDesktopNotify(api),

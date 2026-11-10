@@ -106,6 +106,9 @@ type PlatformBase = {
   writeLocalModel?(input: LocalModelInput): Promise<boolean>
   removeLocalModel?(providerID: string, modelID: string): Promise<boolean>
   removeLocalProvider?(providerID: string): Promise<boolean>
+  /** Endpoints declared in the user's own opencode config, which the gift cannot edit in place. */
+  listImportableProviders?(): Promise<Array<{ providerID: string; baseURL: string; models: number }>>
+  importLocalProviders?(): Promise<number>
   testLocalModel?(baseURL: string, apiKey: string): Promise<{ ok: boolean; models: LocalProbeModel[]; error?: string }>
 
   /** Append a user-driven settings change to the desktop gift worklog. */

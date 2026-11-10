@@ -7,7 +7,7 @@ import { Switch } from "@opencode/ui/switch"
 import { TextInput } from "@opencode/ui/text-input"
 import type { Component, JSX } from "solid-js"
 import { createStore } from "solid-js/store"
-import { For, Show } from "solid-js"
+import { For, Show, createMemo } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform, type LocalModelEntry } from "@/runtime/platform/platform"
 
@@ -71,9 +71,12 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
   const entry = () => props.entry
   const editing = () => !!entry()
   const initial = props.entry
+  // A model imported from the user's own config has a provider id that is not one of the built-ins.
+  const initialCustom = !!initial && !PROVIDERS.some((provider) => provider.id === initial.providerID)
 
   const [store, setStore] = createStore<{
     providerID: string
+    customID: string
     baseURL: string
     apiKey: string
     modelID: string
@@ -90,7 +93,8 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
     testTone: Tone
     error: string
   }>({
-    providerID: initial?.providerID ?? "vllm",
+    providerID: initialCustom ? "custom" : (initial?.providerID ?? "vllm"),
+    customID: initialCustom ? initial.providerID : "",
     baseURL: initial?.baseURL ?? "",
     apiKey: "",
     modelID: initial?.modelID ?? "",
@@ -108,7 +112,14 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
     error: "",
   })
 
-  const canSave = () => store.baseURL.trim().length > 0 && store.modelID.trim().length > 0 && !store.saving
+  const providerID = () => (store.providerID === "custom" ? store.customID.trim() : store.providerID)
+  const providerOptions = createMemo(() => [
+    ...PROVIDERS.map((provider) => ({ id: provider.id, label: provider.label })),
+    { id: "custom", label: language.t("dialog.addModel.customProvider") },
+  ])
+  const providerValid = () => /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(providerID())
+  const canSave = () =>
+    providerValid() && store.baseURL.trim().length > 0 && store.modelID.trim().length > 0 && !store.saving
 
   async function test() {
     setStore({ probing: true, testStatus: "", testTone: "muted" })
@@ -142,7 +153,7 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
     setStore({ saving: true, error: "" })
     try {
       const ok = await platform.writeLocalModel?.({
-        providerID: store.providerID,
+        providerID: providerID(),
         baseURL,
         apiKey: store.apiKey,
         modelID,
@@ -159,7 +170,7 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
       }
       // Read it back before claiming success: a write the list cannot see is not saved.
       const stored = await platform.getLocalModels?.()
-      if (stored && !stored.some((item) => item.providerID === store.providerID && item.modelID === modelID)) {
+      if (stored && !stored.some((item) => item.providerID === providerID() && item.modelID === modelID)) {
         setStore({ saving: false, error: language.t("dialog.addModel.verifyFailed") })
         return
       }
@@ -168,7 +179,7 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
         await platform.removeLocalModel?.(entry()!.providerID, entry()!.modelID)
       }
       props.onSaved?.({
-        providerID: store.providerID,
+        providerID: providerID(),
         baseURL,
         hasKey: store.apiKey.length > 0 || (entry()?.hasKey ?? false),
         modelID,
@@ -205,17 +216,30 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
           <Section title={language.t("dialog.addModel.section.connection")}>
             <Row
               label={language.t("dialog.addModel.provider")}
-              hint={editing() ? language.t("dialog.addModel.providerLocked") : undefined}
+              hint={
+                editing()
+                  ? language.t("dialog.addModel.providerLocked")
+                  : store.providerID === "custom"
+                    ? language.t("dialog.addModel.customHint")
+                    : undefined
+              }
             >
               <Select
                 class="!w-full"
-                options={[...PROVIDERS]}
-                current={PROVIDERS.find((provider) => provider.id === store.providerID) ?? PROVIDERS[0]}
+                options={providerOptions()}
+                current={providerOptions().find((provider) => provider.id === store.providerID)}
                 value={(provider) => provider.id}
                 label={(provider) => provider.label}
                 disabled={editing()}
                 onSelect={(provider) => provider && setStore({ providerID: provider.id })}
               />
+              <Show when={store.providerID === "custom"}>
+                <TextInput
+                  value={store.customID}
+                  placeholder={language.t("dialog.addModel.customIDPlaceholder")}
+                  onInput={(event) => setStore({ customID: event.currentTarget.value })}
+                />
+              </Show>
             </Row>
 
             <Row label={language.t("dialog.addModel.baseURL")}>
