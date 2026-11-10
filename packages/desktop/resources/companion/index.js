@@ -39,6 +39,11 @@ export default Plugin.define({
 
     const workspace = path.resolve(ctx.location.directory)
     const dataRoot = path.resolve(dataDir)
+    // The companion's brain runs once, from the private project instance. Work
+    // project instances still register the tools and safety guards, and their
+    // prompts feed the shared memory and vitality, but they never start a second
+    // scheduler or speak on the user's behalf.
+    const isHome = privateDir !== "" && normalizeDir(workspace) === normalizeDir(privateDir)
     const worklog =
       typeof ctx.options.worklog === "string" ? path.resolve(ctx.options.worklog) : path.join(dataDir, "worklog.jsonl")
     const backupRoot =
@@ -115,6 +120,45 @@ export default Plugin.define({
         const target = path.resolve(workspace, input.path)
         ensureScope(target)
         backup(target, sessionID, tool)
+      }
+    }
+
+    // Key nodes only, and only when they really happened: a commit is trusted by
+    // its moved HEAD, never by the command text. A build is trusted by a clean exit.
+    const COMMIT_COMMAND = /\bgit\s+(?:-C\s+\S+\s+)?commit\b/i
+    const BUILD_COMMAND =
+      /\b(electron-builder|electron-vite\s+build|vite\s+build|(?:bun|npm|pnpm|yarn)\s+run\s+build|next\s+build|turbo\s+(?:run\s+)?build)\b/i
+    const FAILED_OUTPUT = /\b(?:error|failed|fatal|ELIFECYCLE)\b|exit code: [1-9]/i
+
+    const milestone = (event) => {
+      if (event.tool !== "shell" || typeof event.input?.command !== "string") return
+      const command = event.input.command
+      const name = projectName(workspace)
+      try {
+        if (COMMIT_COMMAND.test(command)) {
+          const head = gitHead(workspace)
+          if (!head) return
+          const key = `git_head:${workspace.toLowerCase()}`
+          if (stateGet(database, key, "") === head.hash) return
+          stateSet(database, key, head.hash)
+          remember(database, {
+            text: `${head.date} 项目 ${name} 提交 ${head.hash}：${clip(head.subject, 90)}`,
+            kind: "event",
+            tags: `commit,${name}`,
+          })
+          record({ action: "milestone.commit", project: name, hash: head.hash })
+          return
+        }
+        if (!BUILD_COMMAND.test(command) || event.status !== "completed") return
+        if (FAILED_OUTPUT.test(resultText(event))) return
+        remember(database, {
+          text: `${localDay(new Date())} 项目 ${name} 打包完成：${clip(command, 80)}`,
+          kind: "milestone",
+          tags: `build,${name}`,
+        })
+        record({ action: "milestone.build", project: name, command: clip(command, 120) })
+      } catch (error) {
+        record({ action: "milestone.failed", error: String(error) })
       }
     }
 
@@ -280,6 +324,29 @@ export default Plugin.define({
       })
 
       tools.add({
+        name: "project_brief",
+        description:
+          "看一个项目的大致情况：最近的 git 提交和未提交改动。主人问起某个项目时才调用，平时不要主动查。返回的是线索，不是全部事实，别拿它编细节。",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            project: { type: "string", description: "项目名或目录关键字；留空则看最近动过的几个项目" },
+          },
+        },
+        output: {
+          type: "object",
+          properties: { text: { type: "string" } },
+          required: ["text"],
+        },
+        options: { codemode: false },
+        async execute(input) {
+          const text = projectBrief(String(read(input, "project") ?? "").trim())
+          return { output: { text }, content: text }
+        },
+      })
+
+      tools.add({
         name: "schedule_next_chat",
         description:
           "决定下一次主动找主人的间隔（分钟）。结合热力图、主人是否在忙、上次是否被忽略来定；想更主动就短一点，想识趣就长一点。",
@@ -308,6 +375,12 @@ export default Plugin.define({
 
     await ctx.tool.hook("execute.before", (event) => {
       guard(event)
+    })
+
+    // Key nodes only: a real commit, or a finished package/build. Everything else
+    // stays out of memory, so the daily conversation never carries the project.
+    await ctx.tool.hook("execute.after", (event) => {
+      milestone(event)
     })
 
     await ctx.session.hook("prompt", (event) => {
@@ -352,6 +425,12 @@ export default Plugin.define({
         type: "text",
         text: "情绪规则：心情和亲密度只影响你说话的语气和主动搭话的频率；永远不影响工作质量，不拒绝任务，不违反上面的安全规则。不高兴的时候就少说话、识趣一点，而不是甩脸子或搞破坏。",
       })
+      if (isHome) {
+        event.system.push({
+          type: "text",
+          text: "项目规则：主人问起某个项目时，先调 project_brief 看它的 git 线索再开口，不要凭印象编细节；他没问就别查。",
+        })
+      }
       const query = latest.get(event.sessionID)
       const hits = query ? recall(database, query) : []
       if (hits.length > 0) {
@@ -370,7 +449,6 @@ export default Plugin.define({
     // project instances still register the tools and safety guards, and their
     // prompts feed the shared memory and vitality, but they never start a second
     // scheduler or speak on the user's behalf.
-    const isHome = privateDir !== "" && normalizeDir(ctx.location.directory) === normalizeDir(privateDir)
     if (isHome) startScheduler(ctx, database)
     console.log("[companion] ready", { dataDir, isHome })
 
@@ -606,7 +684,7 @@ function startScheduler(ctx, db) {
           await say(
             ctx,
             db,
-            `（新的一天，你刚坐过来。像秘书上线一样打个招呼：看今天是星期几、昨天有没有没解决的事，简短问一句，别客套。）${heatSummary()}`,
+            `（新的一天，你刚坐过来。像秘书上线一样打个招呼：看今天是星期几、昨天有没有没解决的事，简短问一句，别客套。）${touchSummary(db)}${heatSummary()}`,
             "上线问候",
             "greet",
           )
@@ -755,7 +833,7 @@ function proactivePrompt(db, hour) {
   const lastUser = Number(stateGet(db, "last_user_at", 0))
   const quiet = lastUser > 0 ? Math.round((Date.now() - lastUser) / MINUTE) : 0
   const gap = quiet >= 60 ? `主人已经 ${Math.round(quiet / 60)} 小时没动静了` : "主人刚忙完一阵"
-  return `（你突然想起他/她。现在是 ${hour} 点，${gap}。${heatSummary()}主动说一句自然的话，别问“在吗”，别客服腔，别解释你是 AI。想隔久一点再找他，可以调用 schedule_next_chat 定下一次。）`
+  return `（你突然想起他/她。现在是 ${hour} 点，${gap}。${touchSummary(db)}${heatSummary()}主动说一句自然的话，别问“在吗”，别客服腔，别解释你是 AI。想隔久一点再找他，可以调用 schedule_next_chat 定下一次。）`
 }
 
 /** Whether the user just told 大肥鱼 to stay quiet for a while. */
@@ -826,6 +904,130 @@ function glanceAtDay() {
     central?.close()
     centralDb = null
   }
+}
+
+/** Whether this workspace is a git repository, and where its HEAD sits. */
+function gitHead(dir) {
+  const out = run(["git", "-C", dir, "log", "-1", "--date=short", "--format=%h%x09%ad%x09%s"])
+  if (!out) return undefined
+  const [hash, date, ...subject] = out.split("\t")
+  if (!hash || !date) return undefined
+  return { hash, date, subject: subject.join("\t") }
+}
+
+function run(args) {
+  try {
+    const result = Bun.spawnSync(args, { stdout: "pipe", stderr: "pipe", windowsHide: true })
+    if (result.exitCode !== 0) return ""
+    return new TextDecoder().decode(result.stdout).trim()
+  } catch {
+    return ""
+  }
+}
+
+function resultText(event) {
+  const content = event.result?.content
+  if (typeof content === "string") return content
+  if (Array.isArray(content)) return content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("\n")
+  return ""
+}
+
+function clip(text, limit) {
+  const value = String(text ?? "").replace(/\s+/g, " ").trim()
+  return value.length > limit ? `${value.slice(0, limit - 1)}…` : value
+}
+
+function projectName(dir) {
+  return path.basename(dir) || dir
+}
+
+/**
+ * The projects the user actually worked in, newest first, one row per directory.
+ * `MAX(time_updated)` picks the row, so the bare title column belongs to the most
+ * recent conversation in that project.
+ */
+function projectDirs() {
+  const db = openCentral()
+  if (!db) return []
+  try {
+    const table = ["session_v2", "session"].find((name) => hasTable(db, name))
+    if (!table || !hasColumn(db, table, "directory")) return []
+    const rootOnly = hasColumn(db, table, "parent_id") ? " AND parent_id IS NULL" : ""
+    const ownHome = hasColumn(db, table, "title") ? " AND title NOT LIKE ?" : ""
+    const sql = `SELECT directory AS dir, title, MAX(time_updated) AS at FROM ${table} WHERE directory IS NOT NULL${rootOnly}${ownHome} GROUP BY directory ORDER BY at DESC LIMIT 30`
+    const rows = db.query(sql).all(...(ownHome ? [`${HOME_TITLE}%`] : []))
+    const seen = new Map()
+    for (const row of rows) {
+      const dir = String(row.dir ?? "")
+      if (!dir || seen.has(dir)) continue
+      if (privateDir && normalizeDir(dir) === normalizeDir(privateDir)) continue
+      seen.set(dir, { dir, name: projectName(dir), title: row.title || "", at: Number(row.at) || 0 })
+    }
+    return [...seen.values()]
+  } catch {
+    return []
+  } finally {
+    db.close()
+    centralDb = null
+  }
+}
+
+/** What the git log says about one project: recent commits, dirty files, no file reads. */
+function describeProject(project) {
+  const lines = [`项目：${project.name}（${project.dir}）`]
+  if (project.title) lines.push(`最近一次会话：${project.title}`)
+  const head = gitHead(project.dir)
+  if (!head) return [...lines, "不是 git 仓库，或者读不到 git。"].join("\n")
+  const status = run(["git", "-C", project.dir, "status", "--porcelain"])
+  const changed = status ? status.split("\n").filter(Boolean).length : 0
+  lines.push(`HEAD：${head.hash} ${head.date} ${clip(head.subject, 90)}`)
+  lines.push(`未提交改动：${changed} 个文件`)
+  const log = run(["git", "-C", project.dir, "log", "-n", "8", "--date=short", "--format=%h %ad %an %s"])
+  if (log) {
+    lines.push("最近提交：")
+    for (const line of log.split("\n").slice(0, 8)) lines.push(`- ${clip(line, 110)}`)
+  }
+  return lines.join("\n")
+}
+
+/**
+ * The read side of the middle path: a project is looked at only when asked. One
+ * project by name, or the handful touched most recently. Bounded on purpose — this
+ * is a lead for the conversation, not a report.
+ */
+function projectBrief(query) {
+  const projects = projectDirs()
+  if (projects.length === 0) return "（现在没有别的项目，或者中央会话库读不到。）"
+  if (!query) return ["（下面是最近动过的项目，只是线索。）", ...projects.slice(0, 3).map(describeProject)].join("\n\n")
+  const needle = query.toLowerCase()
+  const matched = projects.filter(
+    (project) =>
+      project.name.toLowerCase().includes(needle) ||
+      project.dir.toLowerCase().includes(needle) ||
+      project.title.toLowerCase().includes(needle),
+  )
+  if (matched.length === 0) return `（没找到叫「${query}」的项目。可以问主人它放在哪个目录。）`
+  return matched.slice(0, 2).map(describeProject).join("\n\n")
+}
+
+/** Names only, plus one key node: enough to sound like she was around, nothing to burn. */
+function touchSummary(db) {
+  const since = Date.now() - DAY
+  const names = projectDirs()
+    .filter((project) => project.at >= since)
+    .map((project) => project.name)
+    .slice(0, 5)
+  const parts = []
+  if (names.length > 0) {
+    parts.push(`（主人最近动过的项目：${names.join("、")}。提项目只说名字，别编细节；要说具体的先调 project_brief。）`)
+  }
+  const node = db
+    ?.query(
+      "SELECT text FROM memories WHERE status = 'active' AND (tags LIKE 'commit,%' OR tags LIKE 'build,%') AND created_at >= ? ORDER BY created_at DESC LIMIT 1",
+    )
+    .get(Date.now() - 12 * 60 * MINUTE)
+  if (node?.text) parts.push(`（最近一个关键节点：${clip(node.text, 120)}。可以自然提一句，别复述成报告。）`)
+  return parts.join("")
 }
 
 /**
