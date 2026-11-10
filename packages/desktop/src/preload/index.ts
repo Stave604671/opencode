@@ -50,6 +50,8 @@ contextBridge.exposeInMainWorld("electron", {
     listImportableProviders: () => ipcRenderer.invoke("gift-list-importable-providers"),
     importLocalProviders: () => ipcRenderer.invoke("gift-import-local-providers"),
     testLocalModel: (baseURL: string, apiKey: string) => ipcRenderer.invoke("gift-test-local-model", baseURL, apiKey),
+    readUserConfig: () => ipcRenderer.invoke("gift-read-user-config"),
+    writeUserConfig: (text: string) => ipcRenderer.invoke("gift-write-user-config", text),
   },
 })
 

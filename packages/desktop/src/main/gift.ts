@@ -289,6 +289,8 @@ export function registerGiftIpc() {
   ipcMain.handle("gift-list-importable-providers", () => listImportableProviders())
   ipcMain.handle("gift-import-local-providers", () => importLocalProviders())
   ipcMain.handle("gift-test-local-model", (_event, baseURL: unknown, apiKey: unknown) => testLocalModel(baseURL, apiKey))
+  ipcMain.handle("gift-read-user-config", () => readUserConfig())
+  ipcMain.handle("gift-write-user-config", (_event, text: unknown) => writeUserConfig(text))
   ipcMain.handle("gift-choose-data-dir", async () => {
     if (CHANNEL !== "gift") return null
     const result = await dialog.showOpenDialog({
@@ -724,19 +726,93 @@ function legacyConfigFiles() {
   )
 }
 
+/** Drop JSONC comments and trailing commas without touching string contents such as URLs. */
+function stripJsonc(text: string) {
+  let out = ""
+  let at = 0
+  let quoted = false
+  while (at < text.length) {
+    const char = text[at]
+    if (quoted) {
+      out += char
+      at += char === "\\" ? 2 : 1
+      if (char === '"') quoted = false
+      continue
+    }
+    if (char === '"') {
+      quoted = true
+      out += char
+      at += 1
+      continue
+    }
+    if (char === "/" && text[at + 1] === "/") {
+      while (at < text.length && text[at] !== "\n" && text[at] !== "\r") at += 1
+      continue
+    }
+    if (char === "/" && text[at + 1] === "*") {
+      at += 2
+      while (at < text.length && !(text[at] === "*" && text[at + 1] === "/")) at += 1
+      at += 2
+      continue
+    }
+    if (char === ",") {
+      let next = at + 1
+      while (next < text.length && /\s/.test(text[next])) next += 1
+      if (text[next] === "}" || text[next] === "]") {
+        at += 1
+        continue
+      }
+    }
+    out += char
+    at += 1
+  }
+  return out
+}
+
 /** Parse a JSONC config: comments and trailing commas are legal there but not in JSON.parse. */
-function readLooseConfig(file: string): Record<string, unknown> | undefined {
-  if (!existsSync(file)) return undefined
+function parseLooseConfig(text: string): Record<string, unknown> | undefined {
   try {
-    const text = readFileSync(file, "utf8")
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/(^|[^:"])\/\/[^\n\r]*/g, "$1")
-      .replace(/,(\s*[}\]])/g, "$1")
-    const raw = JSON.parse(text)
+    const raw = JSON.parse(stripJsonc(text))
     return isRecord(raw) ? raw : undefined
   } catch {
     return undefined
   }
+}
+
+function readLooseConfig(file: string): Record<string, unknown> | undefined {
+  if (!existsSync(file)) return undefined
+  return parseLooseConfig(readFileSync(file, "utf8"))
+}
+
+export type UserConfig = { file: string; exists: boolean; text: string }
+
+const EMPTY_USER_CONFIG = `{
+  "$schema": "https://opencode.ai/config.json"
+}
+`
+
+/** The file the in-app editor edits: the one that already exists, preferring the commented one. */
+function userConfigFile() {
+  const files = legacyConfigFiles()
+  const existing = files.filter((file) => existsSync(file))
+  return existing.find((file) => file.endsWith(".jsonc")) ?? existing[0] ?? files[0]
+}
+
+export function readUserConfig(): UserConfig {
+  if (CHANNEL !== "gift") return { file: "", exists: false, text: "" }
+  const file = userConfigFile()
+  if (!existsSync(file)) return { file, exists: false, text: EMPTY_USER_CONFIG }
+  return { file, exists: true, text: readFileSync(file, "utf8") }
+}
+
+/** Save the user's own config text verbatim, refusing text the config loader cannot read. */
+export function writeUserConfig(text: unknown): { ok: true } | { ok: false; error: "invalid" | "disabled" } {
+  if (CHANNEL !== "gift") return { ok: false, error: "disabled" }
+  if (typeof text !== "string" || !parseLooseConfig(text)) return { ok: false, error: "invalid" }
+  const file = userConfigFile()
+  mkdirSync(path.dirname(file), { recursive: true })
+  writeIfChanged(file, text, "userConfig.write")
+  return { ok: true }
 }
 
 type LegacyProvider = {

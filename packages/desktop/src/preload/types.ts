@@ -52,6 +52,8 @@ export type ElectronNative = {
       baseURL: string,
       apiKey: string,
     ): Promise<{ ok: boolean; models: Array<{ id: string; context?: number }>; error?: string }>
+    readUserConfig(): Promise<{ file: string; exists: boolean; text: string }>
+    writeUserConfig(text: string): Promise<{ ok: boolean; error?: "invalid" | "disabled" }>
   }
 }
 

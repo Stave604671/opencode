@@ -111,6 +111,11 @@ type PlatformBase = {
   importLocalProviders?(): Promise<number>
   testLocalModel?(baseURL: string, apiKey: string): Promise<{ ok: boolean; models: LocalProbeModel[]; error?: string }>
 
+  /** The user's own opencode config, which the gift reads alongside its private one. */
+  readUserConfig?(): Promise<{ file: string; exists: boolean; text: string }>
+  /** Save that config text verbatim; the main process refuses text it cannot parse. */
+  writeUserConfig?(text: string): Promise<{ ok: boolean; error?: "invalid" | "disabled" }>
+
   /** Append a user-driven settings change to the desktop gift worklog. */
   logGiftAction?(entry: Record<string, unknown>): Promise<void> | void
 

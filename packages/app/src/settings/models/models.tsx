@@ -16,6 +16,7 @@ import { SettingsSearchEmpty } from "@/settings/search-empty"
 import { SettingsSearchField } from "@/settings/search-field"
 import { SettingsLocalModels } from "./local-models"
 import { SettingsPersonalModels } from "./personal-models"
+import { SettingsUserConfig } from "./user-config"
 
 import "@/settings/settings.css"
 
@@ -162,6 +163,7 @@ export const SettingsModels: Component<{
       <div class="settings-tab-body settings-models">
         <SettingsPersonalModels />
         <SettingsLocalModels />
+        <SettingsUserConfig />
         <Show
           when={!list.grouped.loading}
           fallback={
