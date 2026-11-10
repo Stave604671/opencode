@@ -1,6 +1,8 @@
 import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
-import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@opencode/ui/dialog"
+import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
+import { Divider } from "@opencode/ui/divider"
+import { Select } from "@opencode/ui/select"
 import { Switch } from "@opencode/ui/switch"
 import { TextInput } from "@opencode/ui/text-input"
 import type { Component, JSX } from "solid-js"
@@ -16,21 +18,43 @@ const PROVIDERS = [
 ] as const
 
 type ProbeModel = { id: string; context?: number }
+type Tone = "muted" | "success" | "danger"
 
-const Field: Component<{ label: string; children: JSX.Element }> = (props) => (
-  <label class="flex min-w-0 flex-col gap-1">
-    <span class="text-11-regular text-v2-text-text-muted">{props.label}</span>
+const toneClass = (tone: Tone) =>
+  tone === "success" ? "text-v2-state-fg-success" : tone === "danger" ? "text-v2-state-fg-danger" : "text-v2-text-text-muted"
+
+/** One labelled row: the label stays in a fixed column so the form reads as a table, not a stack. */
+const Row: Component<{ label: string; hint?: string; children: JSX.Element }> = (props) => (
+  <div class="grid grid-cols-[92px_minmax(0,1fr)] items-start gap-x-3 gap-y-1">
+    <span class="pt-2 text-12-regular text-v2-text-text-muted">{props.label}</span>
+    <div class="flex min-w-0 flex-col gap-1.5">
+      {props.children}
+      <Show when={props.hint}>
+        <span class="text-11-regular text-v2-text-text-muted">{props.hint}</span>
+      </Show>
+    </div>
+  </div>
+)
+
+const Section: Component<{ title: string; children: JSX.Element }> = (props) => (
+  <div class="flex flex-col gap-3">
+    <div class="flex items-center gap-3">
+      <span class="text-11-regular uppercase tracking-[0.08em] text-v2-text-text-faint">{props.title}</span>
+      <Divider class="flex-1" />
+    </div>
     {props.children}
-  </label>
+  </div>
 )
 
 const Presets = (props: { values: Array<{ label: string; value: string }>; onPick: (value: string) => void }) => (
   <div class="flex flex-wrap items-center gap-1">
-    <For each={props.values}>{(preset) => (
-      <Button variant="ghost-muted" size="small" onClick={() => props.onPick(preset.value)}>
-        {preset.label}
-      </Button>
-    )}</For>
+    <For each={props.values}>
+      {(preset) => (
+        <Button variant="ghost-muted" size="small" onClick={() => props.onPick(preset.value)}>
+          {preset.label}
+        </Button>
+      )}
+    </For>
   </div>
 )
 
@@ -60,8 +84,11 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
     image: boolean
     reasoning: boolean
     probing: boolean
-    models: ProbeModel[]
-    status: string
+    saving: boolean
+    discovered: ProbeModel[]
+    testStatus: string
+    testTone: Tone
+    error: string
   }>({
     providerID: initial?.providerID ?? "vllm",
     baseURL: initial?.baseURL ?? "",
@@ -74,216 +101,257 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
     image: initial?.image ?? false,
     reasoning: initial?.reasoning ?? false,
     probing: false,
-    models: [],
-    status: "",
+    saving: false,
+    discovered: [],
+    testStatus: "",
+    testTone: "muted",
+    error: "",
   })
 
-  const pickContext = (value: string) => setStore({ context: value })
-  const pickOutput = (value: string) => setStore({ output: value })
+  const canSave = () => store.baseURL.trim().length > 0 && store.modelID.trim().length > 0 && !store.saving
 
   async function test() {
-    setStore({ probing: true, status: "" })
+    setStore({ probing: true, testStatus: "", testTone: "muted" })
     const result = await platform.testLocalModel?.(store.baseURL, store.apiKey)
     if (!result) {
-      setStore({ probing: false, status: language.t("dialog.addModel.noTest") })
+      setStore({ probing: false, testStatus: language.t("dialog.addModel.noTest"), testTone: "danger" })
       return
     }
     const first = result.models[0]
     setStore({
       probing: false,
-      models: result.models,
+      discovered: result.models,
       modelID: store.modelID || first?.id || "",
       context: store.context || (first?.context ? String(first.context) : ""),
-      status: result.ok ? language.t("dialog.addModel.connected") : language.t("dialog.addModel.failed", { error: result.error ?? "?" }),
+      testStatus: result.ok
+        ? language.t("dialog.addModel.connected")
+        : language.t("dialog.addModel.failed", { error: result.error ?? "?" }),
+      testTone: result.ok ? "success" : "danger",
     })
   }
 
   async function save() {
+    if (!canSave()) {
+      if (!store.saving) setStore({ error: language.t("dialog.addModel.needs") })
+      return
+    }
     const baseURL = store.baseURL.trim()
     const modelID = store.modelID.trim()
-    if (!baseURL || !modelID) {
-      setStore({ status: language.t("dialog.addModel.needs") })
-      return
+    const name = store.name.trim() || modelID
+
+    setStore({ saving: true, error: "" })
+    try {
+      const ok = await platform.writeLocalModel?.({
+        providerID: store.providerID,
+        baseURL,
+        apiKey: store.apiKey,
+        modelID,
+        name,
+        context: Number(store.context) || undefined,
+        output: Number(store.output) || undefined,
+        tools: store.tools,
+        image: store.image,
+        reasoning: store.reasoning,
+      })
+      if (!ok) {
+        setStore({ saving: false, error: language.t("dialog.addModel.saveFailed") })
+        return
+      }
+      // Read it back before claiming success: a write the list cannot see is not saved.
+      const stored = await platform.getLocalModels?.()
+      if (stored && !stored.some((item) => item.providerID === store.providerID && item.modelID === modelID)) {
+        setStore({ saving: false, error: language.t("dialog.addModel.verifyFailed") })
+        return
+      }
+      // A renamed model would otherwise linger under its old id.
+      if (editing() && entry() && entry()!.modelID !== modelID) {
+        await platform.removeLocalModel?.(entry()!.providerID, entry()!.modelID)
+      }
+      props.onSaved?.({
+        providerID: store.providerID,
+        baseURL,
+        hasKey: store.apiKey.length > 0 || (entry()?.hasKey ?? false),
+        modelID,
+        name,
+        context: Number(store.context) || undefined,
+        output: Number(store.output) || undefined,
+        tools: store.tools,
+        image: store.image,
+        reasoning: store.reasoning,
+      })
+      dialog.close()
+    } catch (error) {
+      setStore({
+        saving: false,
+        error: language.t("dialog.addModel.saveError", { error: error instanceof Error ? error.message : String(error) }),
+      })
     }
-    const ok = await platform.writeLocalModel?.({
-      providerID: store.providerID,
-      baseURL,
-      apiKey: store.apiKey,
-      modelID,
-      name: store.name.trim() || modelID,
-      context: Number(store.context) || undefined,
-      output: Number(store.output) || undefined,
-      tools: store.tools,
-      image: store.image,
-      reasoning: store.reasoning,
-    })
-    if (!ok) {
-      setStore({ status: language.t("dialog.addModel.saveFailed") })
-      return
-    }
-    props.onSaved?.({
-      providerID: store.providerID,
-      baseURL,
-      hasKey: store.apiKey.length > 0 || (entry()?.hasKey ?? false),
-      modelID,
-      name: store.name.trim() || modelID,
-      context: Number(store.context) || undefined,
-      output: Number(store.output) || undefined,
-      tools: store.tools,
-      image: store.image,
-      reasoning: store.reasoning,
-    })
-    setStore({ status: language.t("dialog.addModel.saved") })
-    setTimeout(() => dialog.close(), 900)
   }
 
   return (
-    <Dialog class="max-w-[440px]">
+    <Dialog fit containerClass="!w-[520px]">
       <DialogHeader>
-        <DialogTitle>{editing() ? language.t("dialog.addModel.editTitle") : language.t("dialog.addModel.title")}</DialogTitle>
+        <DialogTitleGroup
+          title={language.t(editing() ? "dialog.addModel.editTitle" : "dialog.addModel.title")}
+          description={language.t("dialog.addModel.description")}
+        />
       </DialogHeader>
-      <DialogBody class="flex flex-col gap-3">
-        <Field label={language.t("dialog.addModel.provider")}>
-          <select
-            class="h-8 rounded-[6px] bg-v2-background-bg-layer-01 px-2 text-12-regular"
-            value={store.providerID}
-            onChange={(event) => setStore({ providerID: event.currentTarget.value })}
-          >
-            <For each={PROVIDERS}>{(provider) => <option value={provider.id}>{provider.label}</option>}</For>
-          </select>
-        </Field>
+      <DialogBody>
+        <div
+          data-scrollable
+          class="flex flex-col gap-4 px-4 pb-1"
+          style={{ "max-height": "min(560px, calc(100vh - 260px))", "overflow-y": "auto" }}
+        >
+          <Section title={language.t("dialog.addModel.section.connection")}>
+            <Row
+              label={language.t("dialog.addModel.provider")}
+              hint={editing() ? language.t("dialog.addModel.providerLocked") : undefined}
+            >
+              <Select
+                class="!w-full"
+                options={[...PROVIDERS]}
+                current={PROVIDERS.find((provider) => provider.id === store.providerID) ?? PROVIDERS[0]}
+                value={(provider) => provider.id}
+                label={(provider) => provider.label}
+                disabled={editing()}
+                onSelect={(provider) => provider && setStore({ providerID: provider.id })}
+              />
+            </Row>
 
-        <Field label={language.t("dialog.addModel.baseURL")}>
-          <TextInput
-            value={store.baseURL}
-            placeholder={language.t("dialog.addModel.baseURLPlaceholder")}
-            onInput={(event) => setStore({ baseURL: event.currentTarget.value })}
-          />
-        </Field>
+            <Row label={language.t("dialog.addModel.baseURL")}>
+              <TextInput
+                value={store.baseURL}
+                autofocus={!editing()}
+                placeholder={language.t("dialog.addModel.baseURLPlaceholder")}
+                onInput={(event) => setStore({ baseURL: event.currentTarget.value })}
+              />
+            </Row>
 
-        <Field label={language.t("dialog.addModel.apiKey")}>
-          <TextInput
-            value={store.apiKey}
-            type="password"
-            placeholder={editing() && (entry()?.hasKey ?? false)
-              ? language.t("dialog.addModel.apiKeyKeep")
-              : language.t("dialog.addModel.apiKeyNew")}
-            onInput={(event) => setStore({ apiKey: event.currentTarget.value })}
-          />
-        </Field>
+            <Row label={language.t("dialog.addModel.apiKey")}>
+              <TextInput
+                value={store.apiKey}
+                type="password"
+                placeholder={
+                  editing() && (entry()?.hasKey ?? false)
+                    ? language.t("dialog.addModel.apiKeyKeep")
+                    : language.t("dialog.addModel.apiKeyNew")
+                }
+                onInput={(event) => setStore({ apiKey: event.currentTarget.value })}
+              />
+            </Row>
 
-        <div class="flex flex-col gap-2">
-          <div class="flex items-center gap-2">
-            <Button variant="neutral" size="small" disabled={store.probing} onClick={() => void test()}>
-              {store.probing ? language.t("dialog.addModel.testing") : language.t("dialog.addModel.test")}
-            </Button>
-            <span class="min-w-0 flex-1 truncate text-11-regular text-v2-text-text-muted">{store.status}</span>
-          </div>
-          <Show when={store.models.length > 0}>
-            <Field label={language.t("dialog.addModel.discovered")}>
-              <select
-                class="h-8 rounded-[6px] bg-v2-background-bg-layer-01 px-2 text-12-regular"
-                value={store.modelID}
-                onChange={(event) => {
-                  const id = event.currentTarget.value
-                  const found = store.models.find((model) => model.id === id)
-                  setStore({
-                    modelID: id,
-                    context: found?.context ? String(found.context) : store.context,
-                  })
-                }}
-              >
-                <For each={store.models}>{(model) => <option value={model.id}>{model.id}</option>}</For>
-              </select>
-            </Field>
-          </Show>
-        </div>
+            <div class="grid grid-cols-[92px_minmax(0,1fr)] items-start gap-x-3">
+              <span />
+              <div class="flex min-w-0 items-center gap-2">
+                <Button variant="neutral" size="small" disabled={store.probing || !store.baseURL.trim()} onClick={() => void test()}>
+                  {store.probing ? language.t("dialog.addModel.testing") : language.t("dialog.addModel.test")}
+                </Button>
+                <Show when={store.testStatus}>
+                  <span class={`min-w-0 flex-1 truncate text-11-regular ${toneClass(store.testTone)}`}>
+                    {store.testStatus}
+                  </span>
+                </Show>
+              </div>
+            </div>
+          </Section>
 
-        <div class="flex gap-2">
-          <div class="min-w-0 flex-1">
-            <Field label={language.t("dialog.addModel.model")}>
+          <Section title={language.t("dialog.addModel.section.model")}>
+            <Row label={language.t("dialog.addModel.model")}>
               <TextInput
                 value={store.modelID}
                 placeholder={language.t("dialog.addModel.modelPlaceholder")}
                 onInput={(event) => setStore({ modelID: event.currentTarget.value })}
               />
-            </Field>
-          </div>
-          <div class="min-w-0 flex-1">
-            <Field label={language.t("dialog.addModel.name")}>
+            </Row>
+
+            <Show when={store.discovered.length > 0}>
+              <Row label={language.t("dialog.addModel.discovered")}>
+                <Select
+                  class="!w-full"
+                  options={store.discovered}
+                  current={store.discovered.find((model) => model.id === store.modelID)}
+                  value={(model) => model.id}
+                  label={(model) => model.id}
+                  onSelect={(model) => {
+                    if (!model) return
+                    setStore({
+                      modelID: model.id,
+                      context: model.context ? String(model.context) : store.context,
+                    })
+                  }}
+                />
+              </Row>
+            </Show>
+
+            <Row label={language.t("dialog.addModel.name")}>
               <TextInput
                 value={store.name}
                 placeholder={language.t("dialog.addModel.namePlaceholder")}
                 onInput={(event) => setStore({ name: event.currentTarget.value })}
               />
-            </Field>
-          </div>
-        </div>
+            </Row>
 
-        <div class="flex gap-2">
-          <div class="min-w-0 flex-1">
-            <Field label={language.t("dialog.addModel.context")}>
+            <Row label={language.t("dialog.addModel.context")}>
               <TextInput
                 value={store.context}
                 numeric
-                placeholder="245760"
+                placeholder="131072"
                 onInput={(event) => setStore({ context: event.currentTarget.value })}
               />
-            </Field>
-          </div>
-          <div class="min-w-0 flex-1">
-            <Field label={language.t("dialog.addModel.output")}>
+              <Presets
+                values={[
+                  { label: "32K", value: "32768" },
+                  { label: "128K", value: "131072" },
+                  { label: "256K", value: "262144" },
+                ]}
+                onPick={(value) => setStore({ context: value })}
+              />
+            </Row>
+
+            <Row label={language.t("dialog.addModel.output")}>
               <TextInput
                 value={store.output}
                 numeric
                 placeholder="16384"
                 onInput={(event) => setStore({ output: event.currentTarget.value })}
               />
-            </Field>
-          </div>
-        </div>
+              <Presets
+                values={[
+                  { label: "8K", value: "8192" },
+                  { label: "16K", value: "16384" },
+                  { label: "32K", value: "32768" },
+                ]}
+                onPick={(value) => setStore({ output: value })}
+              />
+            </Row>
+          </Section>
 
-        <div class="flex flex-wrap gap-2">
-          <Presets
-            values={[
-              { label: "32K", value: "32768" },
-              { label: "128K", value: "131072" },
-              { label: "256K", value: "262144" },
-            ]}
-            onPick={pickContext}
-          />
-          <Presets
-            values={[
-              { label: "8K", value: "8192" },
-              { label: "16K", value: "16384" },
-              { label: "32K", value: "32768" },
-              { label: "64K", value: "65536" },
-            ]}
-            onPick={pickOutput}
-          />
-        </div>
-
-        <div class="flex flex-wrap items-center gap-4">
-          <Switch checked={store.tools} onChange={(checked) => setStore({ tools: checked })}>
-            {language.t("dialog.addModel.tools")}
-          </Switch>
-          <Switch checked={store.image} onChange={(checked) => setStore({ image: checked })}>
-            {language.t("dialog.addModel.image")}
-          </Switch>
-          <Switch checked={store.reasoning} onChange={(checked) => setStore({ reasoning: checked })}>
-            {language.t("dialog.addModel.reasoning")}
-          </Switch>
-        </div>
-
-        <div class="flex items-center justify-end gap-2">
-          <Button variant="ghost-muted" onClick={() => dialog.close()}>
-            {language.t("common.cancel")}
-          </Button>
-          <Button variant="neutral" onClick={() => void save()}>
-            {language.t("common.save")}
-          </Button>
+          <Section title={language.t("dialog.addModel.section.capabilities")}>
+            <div class="grid grid-cols-3 gap-2">
+              <Switch checked={store.tools} onChange={(checked) => setStore({ tools: checked })}>
+                {language.t("dialog.addModel.tools")}
+              </Switch>
+              <Switch checked={store.image} onChange={(checked) => setStore({ image: checked })}>
+                {language.t("dialog.addModel.image")}
+              </Switch>
+              <Switch checked={store.reasoning} onChange={(checked) => setStore({ reasoning: checked })}>
+                {language.t("dialog.addModel.reasoning")}
+              </Switch>
+            </div>
+          </Section>
         </div>
       </DialogBody>
+      <DialogFooter>
+        <Show when={store.error}>
+          <span class="me-auto min-w-0 self-center text-11-regular text-v2-state-fg-danger">{store.error}</span>
+        </Show>
+        <Button variant="ghost-muted" onClick={() => dialog.close()}>
+          {language.t("common.cancel")}
+        </Button>
+        <Button variant="contrast" disabled={!canSave()} onClick={() => void save()}>
+          {store.saving ? language.t("dialog.addModel.saving") : language.t("common.save")}
+        </Button>
+      </DialogFooter>
     </Dialog>
   )
 }

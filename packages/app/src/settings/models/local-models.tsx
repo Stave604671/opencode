@@ -65,9 +65,14 @@ export function SettingsLocalModels() {
   return (
     <Show when={enabled()}>
       <div data-component="settings-local-models" class="flex flex-col gap-3">
-        <div class="flex flex-col gap-1">
-          <h3 class="settings-tab-title">{language.t("settings.localModels.title")}</h3>
-          <span class="text-11-regular text-v2-text-text-muted">{language.t("settings.localModels.description")}</span>
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex min-w-0 flex-col gap-1">
+            <h3 class="settings-tab-title">{language.t("settings.localModels.title")}</h3>
+            <span class="text-11-regular text-v2-text-text-muted">{language.t("settings.localModels.description")}</span>
+          </div>
+          <Button variant="neutral" size="small" icon="plus" onClick={() => open()}>
+            {language.t("settings.localModels.add")}
+          </Button>
         </div>
 
         <Show
@@ -80,18 +85,19 @@ export function SettingsLocalModels() {
             <For each={entries()}>
               {(entry) => (
                 <SettingsRow
-                  title={`${entry.name} · ${entry.providerID}`}
-                  description={
+                  title={entry.name}
+                  description={`${entry.providerID} · ${
                     entry.hasKey
                       ? language.t("settings.localModels.endpointKey", { baseURL: entry.baseURL })
                       : entry.baseURL
-                  }
+                  }`}
                 >
                   <div class="flex items-center gap-1">
                     <IconButton
                       variant="ghost-muted"
                       size="small"
                       icon={<Icon name="edit" />}
+                      title={language.t("settings.localModels.edit")}
                       aria-label={language.t("settings.localModels.edit")}
                       onClick={() => open(entry)}
                     />
@@ -99,6 +105,7 @@ export function SettingsLocalModels() {
                       variant="ghost-muted"
                       size="small"
                       icon={<Icon name="close" />}
+                      title={language.t("settings.localModels.remove")}
                       aria-label={language.t("settings.localModels.remove")}
                       onClick={() => void removeModel(entry)}
                     />
@@ -120,10 +127,6 @@ export function SettingsLocalModels() {
             </div>
           </Show>
         </Show>
-
-        <Button variant="neutral" icon="plus" onClick={() => open()}>
-          {language.t("settings.localModels.add")}
-        </Button>
       </div>
 
       <Show when={confirm()}>
