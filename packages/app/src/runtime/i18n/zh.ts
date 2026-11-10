@@ -663,6 +663,7 @@ export const dict = {
   "common.time.hoursAgo.short": "{{count}}小时前",
   "common.time.daysAgo.short": "{{count}}天前",
   "settings.providers.connected.environmentDescription": "已通过环境变量连接",
+  "settings.providers.connected.configDescription": "已通过配置文件连接",
 
   "dialog.server.add.passwordPlaceholder": "密码",
   "session.question.progress": "{{current}}/{{total}} 个问题",

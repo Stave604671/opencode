@@ -271,6 +271,7 @@ export function registerGiftIpc() {
     removeLocalModel(providerID, modelID),
   )
   ipcMain.handle("gift-remove-local-provider", (_event, providerID: unknown) => removeLocalProvider(providerID))
+  ipcMain.handle("gift-list-local-providers", () => listLocalProviders())
   ipcMain.handle("gift-list-importable-providers", () => listImportableProviders())
   ipcMain.handle("gift-import-local-providers", () => importLocalProviders())
   ipcMain.handle("gift-test-local-model", (_event, baseURL: unknown, apiKey: unknown) => testLocalModel(baseURL, apiKey))
@@ -603,7 +604,19 @@ export function removeLocalProvider(providerID: unknown): boolean {
     JSON.stringify({ ...settings, providers }, null, 2) + "\n",
     "localProvider.remove",
   )
+  // Its models are gone with the endpoint, so 大肥鱼's priority list must not keep pointing at them.
+  const personal = readPersonalModels()
+  const kept = personal.priority.filter((key) => !key.startsWith(`${providerID}/`))
+  if (kept.length !== personal.priority.length) writePersonalModels({ priority: kept })
   return true
+}
+
+/** Every provider id the gift declares in its own opencode.json, whether or not it lists models. */
+export function listLocalProviders(): string[] {
+  if (CHANNEL !== "gift") return []
+  const settings = readSettings()
+  if (!settings || !isRecord(settings.providers)) return []
+  return Object.keys(settings.providers).filter(isManagedProvider)
 }
 
 export type LocalProbe = { ok: boolean; models: Array<{ id: string; context?: number }>; error?: string }

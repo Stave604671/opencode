@@ -46,6 +46,7 @@ export type ElectronNative = {
     }): Promise<boolean>
     removeLocalModel(providerID: string, modelID: string): Promise<boolean>
     removeLocalProvider(providerID: string): Promise<boolean>
+    listLocalProviders(): Promise<string[]>
     listImportableProviders(): Promise<Array<{ providerID: string; baseURL: string; models: number }>>
     importLocalProviders(): Promise<number>
     testLocalModel(

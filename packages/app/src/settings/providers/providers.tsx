@@ -12,6 +12,7 @@ import { useIntegrations } from "@/providers/catalog/integrations"
 import { createEffect, createMemo, type Component, For, type JSX, Show } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
+import { usePlatform } from "@/runtime/platform/platform"
 import { useServerSDK } from "@/runtime/server/client"
 import { formatServerError } from "@/runtime/server/errors"
 import { CONSOLE_INTEGRATION } from "@/providers/connect/controller"
@@ -48,6 +49,7 @@ export const SettingsProviders: Component<{
   const serverSdk = useServerSDK()
   const providers = useProviders(() => props.directory)
   const integrations = useIntegrations(() => props.directory)
+  const platform = usePlatform()
   const providerConnect = useProviderConnectController()
   const accountActions = useProviderAccountActions(() => props.directory)
 
@@ -57,10 +59,20 @@ export const SettingsProviders: Component<{
     credentialID?: string
     renaming?: string
     held?: ProviderItem[]
+    /** Providers the gift declares in its own config; they stay listed without a stored key. */
+    owned: string[]
   }>({
     disconnecting: {},
     consoleExpanded: false,
+    owned: [],
   })
+
+  // Endpoints the gift manages have no key to revoke, so "disconnect" has to delete the endpoint.
+  if (platform.listLocalProviders)
+    void platform
+      .listLocalProviders()
+      .then((ids) => setState("owned", ids))
+      .catch(() => setState("owned", []))
 
   const updateDisconnecting = (ids: string[], status: "removing" | "removed" | "absent" | undefined) =>
     setState("disconnecting", (current) => ({
@@ -212,6 +224,9 @@ export const SettingsProviders: Component<{
   }
 
   const canDisconnect = (item: ProviderItem) => {
+    // A provider the gift declares itself holds its endpoint in the gift's config, not in a
+    // credential, so it must stay removable: disconnecting deletes the endpoint.
+    if (state.owned.includes(item.id)) return true
     const current = integration(item)
 
     if (current) return current.connections.some((connection) => connection.type === "credential")
@@ -230,12 +245,33 @@ export const SettingsProviders: Component<{
     const ids = group?.root.id === item.id ? group.providers.map((provider) => provider.id) : [item.id]
     updateDisconnecting(ids, "removing")
     const location = props.directory ? { directory: props.directory } : undefined
+
+    // The gift's own endpoints live in its config rather than in a credential, so revoking a key
+    // alone leaves the provider listed with its base URL and models intact. Those are deleted.
+    const dropEndpoint = async (providerID: string) => {
+      if (!state.owned.includes(providerID) || !platform.removeLocalProvider) return false
+
+      return platform.removeLocalProvider(providerID).catch(() => false)
+    }
+
+    const disconnected = () => {
+      updateDisconnecting(ids, "removed")
+      showToast({
+        variant: "success",
+        icon: "circle-check",
+        title: language.t("provider.disconnect.toast.disconnected.title", { provider: name }),
+        description: language.t("provider.disconnect.toast.disconnected.description", { provider: name }),
+      })
+    }
+
     await serverSdk.api.integration
       .get({ integrationID: item.integrationID ?? item.id, location })
       .then(async (integration) => {
         const credentials = integration.data?.connections.filter((item) => item.type === "credential") ?? []
+        const dropped = await Promise.all(ids.map(dropEndpoint))
 
-        if (credentials.length === 0) {
+        if (credentials.length === 0 && !dropped.some(Boolean)) {
+          updateDisconnecting(ids, undefined)
           showToast({
             title: language.t("common.requestFailed"),
             description: language.t("provider.disconnect.toast.noCredentials.description", { provider: name }),
@@ -247,13 +283,7 @@ export const SettingsProviders: Component<{
         await Promise.all(
           credentials.map((credential) => serverSdk.api.credential.remove({ credentialID: credential.id })),
         )
-        updateDisconnecting(ids, "removed")
-        showToast({
-          variant: "success",
-          icon: "circle-check",
-          title: language.t("provider.disconnect.toast.disconnected.title", { provider: name }),
-          description: language.t("provider.disconnect.toast.disconnected.description", { provider: name }),
-        })
+        disconnected()
       })
       .catch((err) => {
         updateDisconnecting(ids, undefined)
@@ -437,7 +467,11 @@ export const SettingsProviders: Component<{
                                 when={canDisconnect(item)}
                                 fallback={
                                   <span class="settings-provider-env-hint">
-                                    {language.t("settings.providers.connected.environmentDescription")}
+                                    {language.t(
+                                      source(item) === "env"
+                                        ? "settings.providers.connected.environmentDescription"
+                                        : "settings.providers.connected.configDescription",
+                                    )}
                                   </span>
                                 }
                               >
