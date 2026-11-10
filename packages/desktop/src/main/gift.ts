@@ -497,9 +497,10 @@ function readSettings(): Record<string, unknown> | undefined {
 }
 
 /**
- * Merge one local model into the gift's opencode.json: the endpoint lands on the provider's
- * settings (the built-in plugin re-discovers from it) and the model's budget and modalities land
- * on its config entry. Returns a new document, or undefined when the input is unusable.
+ * Merge one local model into the gift's opencode.json. The endpoint belongs to the model: one
+ * provider id may hold models that point at different servers, so editing a model's URL or key
+ * must never refresh its siblings. The provider keeps the first endpoint as a default, for
+ * discovery and for models that inherit it.
  */
 export function mergeLocalModel(settings: Record<string, unknown>, input: LocalModelSave): Record<string, unknown> | undefined {
   const providerID = typeof input.providerID === "string" ? input.providerID.trim() : ""
@@ -510,17 +511,25 @@ export function mergeLocalModel(settings: Record<string, unknown>, input: LocalM
 
   const providers = isRecord(settings.providers) ? { ...(settings.providers as Record<string, unknown>) } : {}
   const provider = isRecord(providers[providerID]) ? { ...(providers[providerID] as Record<string, unknown>) } : {}
+  const models = isRecord(provider.models) ? { ...(provider.models as Record<string, unknown>) } : {}
+  const siblings = Object.keys(models).filter((id) => id !== modelID)
   const providerSettings = isRecord(provider.settings) ? { ...(provider.settings as Record<string, unknown>) } : {}
-  providerSettings.baseURL = baseURL
-  if (apiKey) providerSettings.apiKey = apiKey
+  if (siblings.length === 0) {
+    providerSettings.baseURL = baseURL
+    if (apiKey) providerSettings.apiKey = apiKey
+  }
   provider.settings = providerSettings
   if (!isBuiltinProvider(providerID)) {
     if (typeof provider.name !== "string" || !provider.name) provider.name = providerID
     if (typeof provider.package !== "string" || !provider.package) provider.package = CUSTOM_PROVIDER_PACKAGE
   }
 
-  const models = isRecord(provider.models) ? { ...(provider.models as Record<string, unknown>) } : {}
   const model = isRecord(models[modelID]) ? { ...(models[modelID] as Record<string, unknown>) } : {}
+  // A blank key keeps whatever the model (or its provider) already had.
+  const modelSettings = isRecord(model.settings) ? { ...(model.settings as Record<string, unknown>) } : {}
+  modelSettings.baseURL = baseURL
+  if (apiKey) modelSettings.apiKey = apiKey
+  model.settings = modelSettings
   model.name = typeof input.name === "string" && input.name.trim() ? input.name.trim() : modelID
   const limit = isRecord(model.limit) ? { ...(model.limit as Record<string, number>) } : {}
   if (typeof input.context === "number" && input.context > 0) limit.context = input.context
@@ -562,17 +571,21 @@ export function readLocalModels(): LocalModelEntry[] {
     const provider = value
     const settingsOf = isRecord(provider.settings) ? provider.settings : {}
     const models = isRecord(provider.models) ? provider.models : {}
-    const baseURL = typeof settingsOf.baseURL === "string" ? settingsOf.baseURL : ""
-    const hasKey = typeof settingsOf.apiKey === "string" && settingsOf.apiKey.length > 0
+    const providerBaseURL = typeof settingsOf.baseURL === "string" ? settingsOf.baseURL : ""
+    const providerKey = typeof settingsOf.apiKey === "string" ? settingsOf.apiKey : ""
     for (const [modelID, raw] of Object.entries(models)) {
       if (!isRecord(raw)) continue
       const limit = isRecord(raw.limit) ? raw.limit : {}
       const caps = isRecord(raw.capabilities) ? raw.capabilities : {}
       const input = Array.isArray(caps.input) ? caps.input : []
+      // Each model may carry its own endpoint; the provider's is the inherited default.
+      const modelSettings = isRecord(raw.settings) ? raw.settings : {}
+      const baseURL = typeof modelSettings.baseURL === "string" ? modelSettings.baseURL : providerBaseURL
+      const apiKey = typeof modelSettings.apiKey === "string" ? modelSettings.apiKey : providerKey
       entries.push({
         providerID,
         baseURL,
-        hasKey,
+        hasKey: apiKey.length > 0,
         modelID,
         name: typeof raw.name === "string" && raw.name ? raw.name : modelID,
         context: typeof limit.context === "number" ? limit.context : undefined,

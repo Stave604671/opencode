@@ -59,9 +59,9 @@ const Presets = (props: { values: Array<{ label: string; value: string }>; onPic
 )
 
 /**
- * Add or edit a local / OpenAI-compatible model on the gift build. The endpoint and key land in
- * the gift's private config, the model's budget and modalities on its config entry; the
- * built-in plugin re-discovers the endpoint, so a saved model appears without a restart.
+ * Add or edit a local / OpenAI-compatible model on the gift build. The endpoint and key are stored
+ * on the model's own entry, so one provider id can hold models pointing at different servers and
+ * editing one never moves another. The provider keeps the first endpoint as its default.
  */
 export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entry: LocalModelEntry) => void }) {
   const dialog = useDialog()
