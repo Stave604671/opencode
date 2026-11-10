@@ -265,9 +265,13 @@ export function registerGiftIpc() {
   ipcMain.handle("gift-set-personal-models", (_event, input: unknown) =>
     CHANNEL === "gift" ? writePersonalModels(input) : { priority: [] },
   )
-  ipcMain.handle("gift-write-model-config", (_event, providerID: unknown, modelID: unknown, patch: unknown) =>
-    writeModelConfig(providerID, modelID, patch),
+  ipcMain.handle("gift-get-local-models", () => readLocalModels())
+  ipcMain.handle("gift-write-local-model", (_event, input: unknown) => writeLocalModel(input))
+  ipcMain.handle("gift-remove-local-model", (_event, providerID: unknown, modelID: unknown) =>
+    removeLocalModel(providerID, modelID),
   )
+  ipcMain.handle("gift-remove-local-provider", (_event, providerID: unknown) => removeLocalProvider(providerID))
+  ipcMain.handle("gift-test-local-model", (_event, baseURL: unknown, apiKey: unknown) => testLocalModel(baseURL, apiKey))
   ipcMain.handle("gift-choose-data-dir", async () => {
     if (CHANNEL !== "gift") return null
     const result = await dialog.showOpenDialog({
@@ -423,40 +427,201 @@ export function writePersonalModels(input: unknown): PersonalModelsConfig {
   return { priority }
 }
 
-type ModelConfigPatch = {
-  limit?: { context?: number; output?: number }
-  capabilities?: Record<string, unknown>
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-/**
- * Merge a custom model's context budget and capabilities into the gift's
- * opencode.json. The server reads OPENCODE_CONFIG at start, so a saved custom
- * model takes effect after the app reloads the config.
- */
-export function writeModelConfig(providerID: unknown, modelID: unknown, patch: unknown): boolean {
-  if (CHANNEL !== "gift") return false
-  if (typeof providerID !== "string" || !providerID) return false
-  if (typeof modelID !== "string" || !modelID) return false
+/** The built-in OpenAI-compatible providers the gift can point at a user's endpoint. */
+const LOCAL_PROVIDERS = ["vllm", "lmstudio", "ollama"] as const
+
+export type LocalModelEntry = {
+  providerID: string
+  baseURL: string
+  hasKey: boolean
+  modelID: string
+  name: string
+  context?: number
+  output?: number
+  tools: boolean
+  image: boolean
+  reasoning: boolean
+}
+
+export type LocalModelSave = {
+  providerID: string
+  baseURL: string
+  apiKey: string
+  modelID: string
+  name?: string
+  context?: number
+  output?: number
+  tools?: boolean
+  image?: boolean
+  reasoning?: boolean
+}
+
+function readSettings(): Record<string, unknown> | undefined {
   const settingsPath = path.join(app.getPath("userData"), "opencode.json")
-  if (!existsSync(settingsPath)) return false
+  if (!existsSync(settingsPath)) return undefined
   try {
-    const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>
-    const providers = isRecord(settings.providers) ? settings.providers : (settings.providers = {})
-    const provider = isRecord(providers[providerID]) ? (providers[providerID] as Record<string, unknown>) : (providers[providerID] = {})
-    const models = isRecord(provider.models) ? provider.models : (provider.models = {})
-    const model = isRecord(models[modelID]) ? (models[modelID] as Record<string, unknown>) : (models[modelID] = {})
-    const p = isRecord(patch) ? (patch as ModelConfigPatch) : {}
-    if (p.limit) model.limit = { ...(isRecord(model.limit) ? model.limit : {}), ...p.limit }
-    if (p.capabilities) model.capabilities = { ...(isRecord(model.capabilities) ? model.capabilities : {}), ...p.capabilities }
-    writeIfChanged(settingsPath, JSON.stringify(settings, null, 2) + "\n", "modelConfig.write")
-    return true
+    const raw = JSON.parse(readFileSync(settingsPath, "utf8"))
+    return isRecord(raw) ? raw : undefined
   } catch {
-    return false
+    return undefined
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
+/**
+ * Merge one local model into the gift's opencode.json: the endpoint lands on the provider's
+ * settings (the built-in plugin re-discovers from it) and the model's budget and modalities land
+ * on its config entry. Returns a new document, or undefined when the input is unusable.
+ */
+export function mergeLocalModel(settings: Record<string, unknown>, input: LocalModelSave): Record<string, unknown> | undefined {
+  const providerID =
+    typeof input.providerID === "string" && (LOCAL_PROVIDERS as readonly string[]).includes(input.providerID)
+      ? input.providerID
+      : "vllm"
+  const baseURL = typeof input.baseURL === "string" ? input.baseURL.trim() : ""
+  const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : ""
+  const modelID = typeof input.modelID === "string" ? input.modelID.trim() : ""
+  if (!baseURL || !modelID) return undefined
+
+  const providers = isRecord(settings.providers) ? { ...(settings.providers as Record<string, unknown>) } : {}
+  const provider = isRecord(providers[providerID]) ? { ...(providers[providerID] as Record<string, unknown>) } : {}
+  const providerSettings = isRecord(provider.settings) ? { ...(provider.settings as Record<string, unknown>) } : {}
+  providerSettings.baseURL = baseURL
+  if (apiKey) providerSettings.apiKey = apiKey
+  provider.settings = providerSettings
+
+  const models = isRecord(provider.models) ? { ...(provider.models as Record<string, unknown>) } : {}
+  const model = isRecord(models[modelID]) ? { ...(models[modelID] as Record<string, unknown>) } : {}
+  model.name = typeof input.name === "string" && input.name.trim() ? input.name.trim() : modelID
+  const limit = isRecord(model.limit) ? { ...(model.limit as Record<string, number>) } : {}
+  if (typeof input.context === "number" && input.context > 0) limit.context = input.context
+  if (typeof input.output === "number" && input.output > 0) limit.output = input.output
+  model.limit = limit
+  // The config schema expects array modalities; a record here would fail decoding.
+  model.capabilities = {
+    tools: input.tools === true,
+    input: ["text", ...(input.image === true ? ["image"] : [])],
+    output: ["text"],
+    ...(input.reasoning === true ? { reasoning: { supported: true } } : {}),
+  }
+  models[modelID] = model
+  provider.models = models
+  providers[providerID] = provider
+
+  return { ...settings, providers }
+}
+
+export function writeLocalModel(input: unknown): boolean {
+  if (CHANNEL !== "gift" || !isRecord(input)) return false
+  const settings = readSettings()
+  if (!settings) return false
+  const next = mergeLocalModel(settings, input as LocalModelSave)
+  if (!next) return false
+  writeIfChanged(path.join(app.getPath("userData"), "opencode.json"), JSON.stringify(next, null, 2) + "\n", "localModel.write")
+  return true
+}
+
+/** The local/OpenAI-compatible providers and their configured models, from opencode.json. */
+export function readLocalModels(): LocalModelEntry[] {
+  if (CHANNEL !== "gift") return []
+  const settings = readSettings()
+  if (!settings) return []
+  const providers = isRecord(settings.providers) ? (settings.providers as Record<string, unknown>) : {}
+  const entries: LocalModelEntry[] = []
+  for (const providerID of LOCAL_PROVIDERS) {
+    if (!isRecord(providers[providerID])) continue
+    const provider = providers[providerID] as Record<string, unknown>
+    const settingsOf = isRecord(provider.settings) ? provider.settings : {}
+    const models = isRecord(provider.models) ? provider.models : {}
+    const baseURL = typeof settingsOf.baseURL === "string" ? settingsOf.baseURL : ""
+    const hasKey = typeof settingsOf.apiKey === "string" && settingsOf.apiKey.length > 0
+    for (const [modelID, raw] of Object.entries(models)) {
+      if (!isRecord(raw)) continue
+      const limit = isRecord(raw.limit) ? raw.limit : {}
+      const caps = isRecord(raw.capabilities) ? raw.capabilities : {}
+      const input = Array.isArray(caps.input) ? caps.input : []
+      entries.push({
+        providerID,
+        baseURL,
+        hasKey,
+        modelID,
+        name: typeof raw.name === "string" && raw.name ? raw.name : modelID,
+        context: typeof limit.context === "number" ? limit.context : undefined,
+        output: typeof limit.output === "number" ? limit.output : undefined,
+        tools: caps.tools === true,
+        image: input.includes("image"),
+        reasoning: isRecord(caps.reasoning) && caps.reasoning.supported === true,
+      })
+    }
+  }
+  return entries
+}
+
+export function removeLocalModel(providerID: unknown, modelID: unknown): boolean {
+  if (CHANNEL !== "gift" || typeof providerID !== "string" || typeof modelID !== "string") return false
+  const settings = readSettings()
+  if (!settings) return false
+  const providers = isRecord(settings.providers) ? { ...(settings.providers as Record<string, unknown>) } : {}
+  if (!isRecord(providers[providerID])) return false
+  const provider = { ...(providers[providerID] as Record<string, unknown>) }
+  if (!isRecord(provider.models) || !(modelID in provider.models)) return false
+  const models = { ...(provider.models as Record<string, unknown>) }
+  delete models[modelID]
+  if (Object.keys(models).length === 0) delete provider.models
+  else provider.models = models
+  providers[providerID] = provider
+  writeIfChanged(
+    path.join(app.getPath("userData"), "opencode.json"),
+    JSON.stringify({ ...settings, providers }, null, 2) + "\n",
+    "localModel.remove",
+  )
+  return true
+}
+
+/** Only the local providers the gift itself manages; built-in providers are out of reach here. */
+export function removeLocalProvider(providerID: unknown): boolean {
+  if (CHANNEL !== "gift" || typeof providerID !== "string" || !(LOCAL_PROVIDERS as readonly string[]).includes(providerID))
+    return false
+  const settings = readSettings()
+  if (!settings) return false
+  const providers = isRecord(settings.providers) ? { ...(settings.providers as Record<string, unknown>) } : {}
+  if (!(providerID in providers)) return false
+  delete providers[providerID]
+  writeIfChanged(
+    path.join(app.getPath("userData"), "opencode.json"),
+    JSON.stringify({ ...settings, providers }, null, 2) + "\n",
+    "localProvider.remove",
+  )
+  return true
+}
+
+export type LocalProbe = { ok: boolean; models: Array<{ id: string; context?: number }>; error?: string }
+
+/** Reach an OpenAI-compatible endpoint from the main process (no renderer CORS) and list its models. */
+export async function testLocalModel(baseURL: unknown, apiKey: unknown): Promise<LocalProbe> {
+  if (typeof baseURL !== "string" || !baseURL.trim()) return { ok: false, models: [], error: "empty base URL" }
+  // The built-in plugin strips a trailing /v1 the same way before probing.
+  const root = baseURL.trim().replace(/\/+$/, "").replace(/\/v1$/i, "")
+  const url = `${root}/v1/models`
+  try {
+    const response = await fetch(url, {
+      headers: typeof apiKey === "string" && apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!response.ok) return { ok: false, models: [], error: `HTTP ${response.status}` }
+    const data = (await response.json()) as { data?: Array<{ id?: unknown; max_model_len?: unknown }> }
+    const models = (data.data ?? []).flatMap((item) =>
+      typeof item.id === "string"
+        ? [{ id: item.id, ...(typeof item.max_model_len === "number" ? { context: item.max_model_len } : {}) }]
+        : [],
+    )
+    return { ok: true, models }
+  } catch (error) {
+    return { ok: false, models: [], error: String(error) }
+  }
 }
 
 /** The companion mirrors its affinity and mood into state.json for the pet's status menu. */

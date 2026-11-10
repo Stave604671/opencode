@@ -30,6 +30,7 @@ import { ModelTooltip } from "./tooltip"
 import { ModelDetails } from "./details"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ExternalLink } from "@/runtime/platform/external-link"
+import { usePlatform } from "@/runtime/platform/platform"
 import { useData } from "@/runtime/server/current"
 import { useWorkspaceLocation } from "@/workspaces/location"
 import { createModelUsage, ModelUsageTag } from "@/usage/model"
@@ -303,6 +304,7 @@ export function ModelSelectorDrawer(props: {
   })
 
   const chatgptPlan = createChatgptPlan(controller.current)
+  const platform = usePlatform()
 
   const manage = async () => {
     const { DialogManageModels } = await import("./manage")
@@ -314,6 +316,11 @@ export function ModelSelectorDrawer(props: {
     void dialog.show(() => <DialogConnectProvider directory={location().directory} selection={props.model} />)
   }
 
+  const addLocal = async () => {
+    const { DialogAddModel } = await import("./add-dialog")
+    void dialog.show(() => <DialogAddModel />)
+  }
+
   return (
     <ModelDrawer
       trigger={props.trigger}
@@ -321,6 +328,7 @@ export function ModelSelectorDrawer(props: {
       model={props.model}
       provider={props.provider}
       onConnect={connect}
+      onAddLocal={platform.writeLocalModel ? addLocal : undefined}
       chatgptPlan={chatgptPlan()}
       onClose={() => props.onClose?.()}
     />
@@ -335,6 +343,7 @@ function ModelDrawer(props: {
   onClose: () => void
   onManage: () => void
   onConnect?: () => void
+  onAddLocal?: () => void
 }) {
   const language = useLanguage()
 
@@ -342,7 +351,7 @@ function ModelDrawer(props: {
     open: boolean
     loaded: boolean
     restoreTrigger: boolean
-    action?: "select" | "manage" | "connect"
+    action?: "select" | "manage" | "connect" | "addLocal"
   }>({
     open: false,
     loaded: false,
@@ -392,6 +401,12 @@ function ModelDrawer(props: {
                 return
               }
 
+              if (action === "addLocal") {
+                props.onAddLocal?.()
+
+                return
+              }
+
               if (action === "select") queueMicrotask(props.onClose)
             }}
           >
@@ -427,6 +442,16 @@ function ModelDrawer(props: {
                     onClick={() => setStore({ open: false, action: "connect", restoreTrigger: false })}
                   >
                     {language.t("command.provider.connect")}
+                  </Button>
+                </Show>
+                <Show when={props.onAddLocal}>
+                  <Button
+                    variant="ghost"
+                    class="w-full !h-10 !justify-start"
+                    icon="plus"
+                    onClick={() => setStore({ open: false, action: "addLocal", restoreTrigger: false })}
+                  >
+                    {language.t("dialog.model.addLocal")}
                   </Button>
                 </Show>
                 <Show when={props.chatgptPlan}>
@@ -666,10 +691,16 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
   }
 
   const location = useWorkspaceLocation()
+  const platform = usePlatform()
 
   const connect = async () => {
     const { DialogConnectProvider } = await import("@/providers/connect/dialog")
     void dialog.show(() => <DialogConnectProvider directory={location().directory} selection={props.model} />)
+  }
+
+  const addLocal = async () => {
+    const { DialogAddModel } = await import("./add-dialog")
+    void dialog.show(() => <DialogAddModel />)
   }
 
   const setSearch = (value: string) => setStore({ search: value, flyout: "", keyboard: true, navigated: false })
@@ -920,6 +951,11 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
             {(row, attrs) => <Row model={row()} attrs={attrs} />}
           </SearchList>
         </div>
+        <Show when={platform.writeLocalModel}>
+          <Button variant="ghost" class="w-full !h-10 !justify-start" icon="plus" onClick={addLocal}>
+            {language.t("dialog.model.addLocal")}
+          </Button>
+        </Show>
         <Show when={chatgptPlan()}>
           <ChatgptPlanFooter />
         </Show>

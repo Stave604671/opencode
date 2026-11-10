@@ -42,8 +42,12 @@ contextBridge.exposeInMainWorld("electron", {
       ipcRenderer.invoke("gift-set-private-project", dir, carryHistory),
     getPersonalModels: () => ipcRenderer.invoke("gift-get-personal-models"),
     setPersonalModels: (input: { priority: string[] }) => ipcRenderer.invoke("gift-set-personal-models", input),
-    writeModelConfig: (providerID: string, modelID: string, patch: unknown) =>
-      ipcRenderer.invoke("gift-write-model-config", providerID, modelID, patch),
+    getLocalModels: () => ipcRenderer.invoke("gift-get-local-models"),
+    writeLocalModel: (input: unknown) => ipcRenderer.invoke("gift-write-local-model", input),
+    removeLocalModel: (providerID: string, modelID: string) =>
+      ipcRenderer.invoke("gift-remove-local-model", providerID, modelID),
+    removeLocalProvider: (providerID: string) => ipcRenderer.invoke("gift-remove-local-provider", providerID),
+    testLocalModel: (baseURL: string, apiKey: string) => ipcRenderer.invoke("gift-test-local-model", baseURL, apiKey),
   },
 })
 

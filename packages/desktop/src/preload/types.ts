@@ -18,11 +18,38 @@ export type ElectronNative = {
     setPrivateProject(dir: string, carryHistory: boolean): Promise<{ dir: string; previous?: string; carryHistory?: boolean; error?: string } | null>
     getPersonalModels(): Promise<{ priority: string[] }>
     setPersonalModels(input: { priority: string[] }): Promise<{ priority: string[] }>
-    writeModelConfig(
-      providerID: string,
-      modelID: string,
-      patch: { limit?: { context?: number; output?: number }; capabilities?: Record<string, unknown> },
-    ): Promise<boolean>
+    getLocalModels(): Promise<
+      Array<{
+        providerID: string
+        baseURL: string
+        hasKey: boolean
+        modelID: string
+        name: string
+        context?: number
+        output?: number
+        tools: boolean
+        image: boolean
+        reasoning: boolean
+      }>
+    >
+    writeLocalModel(input: {
+      providerID: string
+      baseURL: string
+      apiKey: string
+      modelID: string
+      name?: string
+      context?: number
+      output?: number
+      tools?: boolean
+      image?: boolean
+      reasoning?: boolean
+    }): Promise<boolean>
+    removeLocalModel(providerID: string, modelID: string): Promise<boolean>
+    removeLocalProvider(providerID: string): Promise<boolean>
+    testLocalModel(
+      baseURL: string,
+      apiKey: string,
+    ): Promise<{ ok: boolean; models: Array<{ id: string; context?: number }>; error?: string }>
   }
 }
 

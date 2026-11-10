@@ -21,6 +21,34 @@ type OpenFilePathPickerOptions = { title?: string; multiple?: boolean; extension
 
 type SaveFilePickerOptions = { title?: string; defaultPath?: string }
 
+export type LocalModelEntry = {
+  providerID: string
+  baseURL: string
+  hasKey: boolean
+  modelID: string
+  name: string
+  context?: number
+  output?: number
+  tools: boolean
+  image: boolean
+  reasoning: boolean
+}
+
+export type LocalModelInput = {
+  providerID: string
+  baseURL: string
+  apiKey: string
+  modelID: string
+  name?: string
+  context?: number
+  output?: number
+  tools?: boolean
+  image?: boolean
+  reasoning?: boolean
+}
+
+export type LocalProbeModel = { id: string; context?: number }
+
 type PlatformName = "web" | "desktop"
 
 type DesktopOS = "macos" | "windows" | "linux"
@@ -73,12 +101,12 @@ type PlatformBase = {
   getPersonalModels?(): Promise<{ priority: string[] }>
   setPersonalModels?(input: { priority: string[] }): Promise<{ priority: string[] }>
 
-  /** Merge a custom model's context budget and capabilities into the gift's config. */
-  writeModelConfig?(
-    providerID: string,
-    modelID: string,
-    patch: { limit?: { context?: number; output?: number }; capabilities?: Record<string, unknown> },
-  ): Promise<boolean>
+  /** Local / OpenAI-compatible providers and models from the gift's config. */
+  getLocalModels?(): Promise<LocalModelEntry[]>
+  writeLocalModel?(input: LocalModelInput): Promise<boolean>
+  removeLocalModel?(providerID: string, modelID: string): Promise<boolean>
+  removeLocalProvider?(providerID: string): Promise<boolean>
+  testLocalModel?(baseURL: string, apiKey: string): Promise<{ ok: boolean; models: LocalProbeModel[]; error?: string }>
 
   /** Append a user-driven settings change to the desktop gift worklog. */
   logGiftAction?(entry: Record<string, unknown>): Promise<void> | void

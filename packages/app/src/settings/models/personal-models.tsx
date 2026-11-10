@@ -1,35 +1,30 @@
 import { Button } from "@opencode/ui/button"
+import { useDialog } from "@opencode/ui/context/dialog"
 import { Icon } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
-import { Switch } from "@opencode/ui/switch"
-import { TextInput } from "@opencode/ui/text-input"
 import { createMemo, createSignal, For, Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
 import { useModels } from "@/providers/models/models"
+import { DialogAddModel } from "@/providers/models/add-dialog"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
 
 const keyOf = (providerID: string, modelID: string) => `${providerID}/${modelID}`
 
-type CustomDraft = { open: boolean; providerID: string; modelID: string; context: string; output: string; image: boolean }
-const emptyDraft = (): CustomDraft => ({ open: false, providerID: "", modelID: "", context: "128000", output: "8192", image: false })
-
 /**
  * 大肥鱼's own model policy: an ordered allowlist applied to the personal page
  * only. Stored by the desktop outside the workspace, so her tools cannot edit it.
- * Also the place to add a custom model with a context budget and modalities,
- * since the catalog cannot sense those for a provider it does not know.
+ * New local models are added through the shared add-model dialog.
  */
 export function SettingsPersonalModels() {
   const language = useLanguage()
+  const dialog = useDialog()
   const platform = usePlatform()
   const models = useModels()
   const available = () => !!platform.getPersonalModels
 
   const [priority, setPriority] = createSignal<string[]>([])
-  const [draft, setDraft] = createSignal<CustomDraft>(emptyDraft())
-  const [error, setError] = createSignal("")
 
   if (platform.getPersonalModels) {
     void platform
@@ -65,32 +60,16 @@ export function SettingsPersonalModels() {
     [...new Set(models.list().map((item) => keyOf(item.provider.id, item.id)))].filter((key) => !priority().includes(key)),
   )
 
-  async function saveCustom() {
-    const value = draft()
-    const providerID = value.providerID.trim()
-    const modelID = value.modelID.trim()
-    if (!providerID || !modelID) {
-      setError("供应商 ID 和模型 ID 必填")
-      return
-    }
-    if (!platform.writeModelConfig) {
-      setError("当前环境不支持写入模型配置")
-      return
-    }
-    const context = Number(value.context)
-    const output = Number(value.output)
-    const ok = await platform.writeModelConfig(providerID, modelID, {
-      limit: { ...(context > 0 ? { context } : {}), ...(output > 0 ? { output } : {}) },
-      capabilities: { input: { text: true, image: value.image }, output: { text: true } },
-    })
-    if (!ok) {
-      setError("写入失败，检查 opencode.json 是否存在")
-      return
-    }
-    add(keyOf(providerID, modelID))
-    setDraft(emptyDraft())
-    setError("")
-  }
+  const openCustom = () =>
+    void dialog.push(
+      () => (
+        <DialogAddModel
+          onSaved={(entry) => add(keyOf(entry.providerID, entry.modelID))}
+        />
+      ),
+      undefined,
+      "gift-add-custom-model",
+    )
 
   return (
     <Show when={available()}>
@@ -148,55 +127,9 @@ export function SettingsPersonalModels() {
           </div>
         </Show>
 
-        <div class="flex flex-col gap-2">
-          <Show
-            when={draft().open}
-            fallback={
-              <Button variant="neutral" icon="plus" onClick={() => setDraft((value) => ({ ...value, open: true }))}>
-                {language.t("settings.personalModels.addCustom")}
-              </Button>
-            }
-          >
-            <div class="flex flex-col gap-2">
-              <TextInput
-                value={draft().providerID}
-                placeholder={language.t("settings.personalModels.providerPlaceholder")}
-                onInput={(event) => setDraft((value) => ({ ...value, providerID: event.currentTarget.value }))}
-              />
-              <TextInput
-                value={draft().modelID}
-                placeholder={language.t("settings.personalModels.modelPlaceholder")}
-                onInput={(event) => setDraft((value) => ({ ...value, modelID: event.currentTarget.value }))}
-              />
-              <TextInput
-                value={draft().context}
-                placeholder={language.t("settings.personalModels.contextPlaceholder")}
-                onInput={(event) => setDraft((value) => ({ ...value, context: event.currentTarget.value }))}
-              />
-              <TextInput
-                value={draft().output}
-                placeholder={language.t("settings.personalModels.outputPlaceholder")}
-                onInput={(event) => setDraft((value) => ({ ...value, output: event.currentTarget.value }))}
-              />
-              <div class="flex items-center gap-2">
-                <Switch checked={draft().image} onChange={(checked) => setDraft((value) => ({ ...value, image: checked }))}>
-                  {language.t("settings.personalModels.vision")}
-                </Switch>
-              </div>
-              <Show when={error()}>
-                <span class="text-11-regular text-v2-text-text-muted">{error()}</span>
-              </Show>
-              <div class="flex items-center gap-2">
-                <Button variant="neutral" onClick={saveCustom}>
-                  {language.t("common.save")}
-                </Button>
-                <Button variant="ghost-muted" onClick={() => { setDraft(emptyDraft()); setError("") }}>
-                  {language.t("common.cancel")}
-                </Button>
-              </div>
-            </div>
-          </Show>
-        </div>
+        <Button variant="neutral" icon="plus" onClick={openCustom}>
+          {language.t("settings.personalModels.addCustom")}
+        </Button>
       </div>
     </Show>
   )
