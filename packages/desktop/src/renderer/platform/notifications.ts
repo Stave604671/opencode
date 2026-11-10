@@ -20,10 +20,13 @@ export function createDesktopNotify(api: DesktopNotifyAPI): Platform["notify"] {
     void api.setWindowFocus().catch(() => undefined)
     action()
   })
-  return async (title, description, onClick, tone) => {
+  return async (title, description, onClick, tone, options) => {
     const focused = await api.getWindowFocused().catch(() => document.hasFocus())
 
-    if (focused) return
+    // A reach-out is the point of the message: with `always` the pet speaks even
+    // while the user is looking at the window. Everything else stays quiet when
+    // it would only duplicate what is already on screen.
+    if (focused && !options?.always) return
 
     // Route through the pet bubble instead of a second OS toast.
     const id = "pet-say-" + ++petSpeechSeq

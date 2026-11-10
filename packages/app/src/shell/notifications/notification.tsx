@@ -246,15 +246,22 @@ export function createServerNotificationState(input: {
       if (session.parentID) return
 
       // 大肥鱼's own home. Proactive chit-chat pops the bubble even when the user is
-      // not looking at the session — reaching out is the whole point. Reflections and
-      // the diary are her private evening reckoning and stay silent, no bubble.
+      // not looking at the session — reaching out is the whole point, so it speaks
+      // even while the window has focus. Reflections and the diary are her private
+      // evening reckoning and stay silent, no bubble.
       const messages = input.data.session.message.list(sessionID)
       const companion = companionKind(messages)
       if (companion) {
         if ((companion === "proactive" || companion === "greet") && settings.notifications.agent()) {
           const line = summarizeReply(lastReplyText(messages)) ?? language.t("notification.speech.doneUnknown")
           void input.coordinator.system(`${input.key}\0${eventID}`, () =>
-            platform.notify(line, undefined, () => openNotificationSession(tabs, input.key, sessionID), "info"),
+            platform.notify(
+              line,
+              undefined,
+              () => openNotificationSession(tabs, input.key, sessionID),
+              "info",
+              { always: true },
+            ),
           )
         }
         return

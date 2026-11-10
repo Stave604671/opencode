@@ -114,12 +114,17 @@ type PlatformBase = {
   /** Append a user-driven settings change to the desktop gift worklog. */
   logGiftAction?(entry: Record<string, unknown>): Promise<void> | void
 
-  /** Send a system notification; `tone` lets a platform draw it in the pet's voice */
+  /**
+   * Send a system notification; `tone` lets a platform draw it in the pet's voice.
+   * `always` asks for delivery even while the window has focus, for a reach-out the
+   * pet should still say out loud; platforms without a pet ignore it.
+   */
   notify(
     title: string,
     description?: string,
     onClick?: () => void,
     tone?: "done" | "error" | "info",
+    options?: { always?: boolean },
   ): Promise<void>
 
   /** Open a native attachment picker and read selected files sequentially (desktop only) */
