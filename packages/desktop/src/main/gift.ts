@@ -616,9 +616,14 @@ export type ImportableProvider = { providerID: string; baseURL: string; models: 
  * becomes editable; the source file is only ever read.
  */
 function legacyConfigFiles() {
-  const base = process.env.XDG_CONFIG_HOME || path.join(app.getPath("home"), ".config")
-  const dir = path.join(base, "opencode")
-  return ["opencode.json", "opencode.jsonc"].map((name) => path.join(dir, name))
+  // Their own opencode keeps its global config under the home directory; XDG_CONFIG_HOME is only
+  // a second guess, because a test root can point it somewhere else.
+  const directories = [path.join(app.getPath("home"), ".config", "opencode")]
+  const xdg = process.env.XDG_CONFIG_HOME
+  if (xdg) directories.push(path.join(xdg, "opencode"))
+  return [...new Set(directories)].flatMap((dir) =>
+    ["opencode.json", "opencode.jsonc"].map((name) => path.join(dir, name)),
+  )
 }
 
 /** Parse a JSONC config: comments and trailing commas are legal there but not in JSON.parse. */
@@ -643,10 +648,13 @@ type LegacyProvider = {
   raw: Record<string, unknown>
 }
 
+let scanLogged = false
+
 function legacyProviders(): LegacyProvider[] {
   const found = new Map<string, LegacyProvider>()
   const disabled = new Set<string>()
-  for (const file of legacyConfigFiles()) {
+  const files = legacyConfigFiles()
+  for (const file of files) {
     const config = readLooseConfig(file)
     if (!config) continue
     if (Array.isArray(config.disabled_providers))
@@ -674,6 +682,16 @@ function legacyProviders(): LegacyProvider[] {
         found.set(providerID, { providerID, baseURL: baseURL.trim(), apiKey, raw: value })
       }
     }
+  }
+  // The scan feeds a settings button; record where it looked so a missing entry is diagnosable.
+  if (!scanLogged) {
+    scanLogged = true
+    appendWorklog({
+      action: "localProvider.scan",
+      files: files.map((file) => ({ file, exists: existsSync(file) })),
+      found: [...found.keys()],
+      disabled: [...disabled],
+    })
   }
   return [...found.values()]
 }

@@ -24,6 +24,7 @@ export function SettingsLocalModels() {
   const [entries, setEntries] = createSignal<LocalModelEntry[]>([])
   const [confirm, setConfirm] = createSignal<string | undefined>(undefined)
   const [importable, setImportable] = createSignal<Array<{ providerID: string; baseURL: string; models: number }>>([])
+  const [note, setNote] = createSignal("")
 
   const reload = () => {
     void platform.getLocalModels?.().then(setEntries).catch(() => setEntries([]))
@@ -37,7 +38,8 @@ export function SettingsLocalModels() {
   const providers = createMemo(() => [...new Set(entries().map((entry) => entry.providerID))])
 
   async function importProviders() {
-    await platform.importLocalProviders?.()
+    const imported = (await platform.importLocalProviders?.()) ?? 0
+    setNote(imported > 0 ? "" : language.t("settings.localModels.importNone"))
     reload()
   }
 
@@ -138,18 +140,21 @@ export function SettingsLocalModels() {
           </Show>
         </Show>
 
-        <Show when={importable().length > 0}>
-          <div class="flex flex-wrap items-center gap-2">
-            <Button variant="ghost-muted" size="small" onClick={() => void importProviders()}>
-              {language.t("settings.localModels.import")}
-            </Button>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button variant="ghost-muted" size="small" onClick={() => void importProviders()}>
+            {language.t("settings.localModels.import")}
+          </Button>
+          <Show when={importable().length > 0}>
             <span class="min-w-0 truncate text-11-regular text-v2-text-text-muted">
               {importable()
                 .map((item) => item.providerID)
                 .join(", ")}
             </span>
-          </div>
-        </Show>
+          </Show>
+          <Show when={note()}>
+            <span class="min-w-0 truncate text-11-regular text-v2-text-text-muted">{note()}</span>
+          </Show>
+        </div>
       </div>
 
       <Show when={confirm()}>

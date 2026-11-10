@@ -607,6 +607,7 @@ export const dict = {
   "settings.localModels.endpointKey": "{{baseURL}} · 已设置密钥",
   "settings.localModels.add": "添加本地模型",
   "settings.localModels.import": "从 opencode 配置导入端点",
+  "settings.localModels.importNone": "没有在你的 opencode 配置里找到可导入的端点。",
   "settings.localModels.edit": "编辑",
   "settings.localModels.remove": "移除",
   "settings.localModels.removeProvider": "移除 {{provider}} 及其模型",

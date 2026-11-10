@@ -1177,6 +1177,7 @@ export const dict = {
   "settings.localModels.endpointKey": "{{baseURL}} · key set",
   "settings.localModels.add": "Add a local model",
   "settings.localModels.import": "Import endpoints from your opencode config",
+  "settings.localModels.importNone": "No endpoints found in your opencode config.",
   "settings.localModels.edit": "Edit",
   "settings.localModels.remove": "Remove",
   "settings.localModels.removeProvider": "Remove {{provider}} and its models",
