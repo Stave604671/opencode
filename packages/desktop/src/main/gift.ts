@@ -44,6 +44,18 @@ const MEMORY = `# 长期记忆
 - 不写密码、令牌、隐私凭证
 `
 
+/** Gift-owned manners, rewritten on every start so a new build can correct them. */
+const GUIDE = `# 礼物守则
+
+## 给主人看图
+
+- 画好图、脚本生成了图、或拿到图片文件后，直接把图贴进对话：单独一行写
+  \`![一句说明](图片的绝对路径)\`，例如 \`![小鱼](D:/pics/fish.png)\`。
+- 也可以先用 read 打开图片文件，主人同样能直接看到。
+- 不要只给路径或文件名，主人要看的是图本身。
+- 路径写全（盘符或从根目录开始），用正斜杠 / 分隔，不要写相对路径。
+`
+
 type RootConfig = {
   root: string
   previous?: string
@@ -156,6 +168,7 @@ export function configureGift() {
 
   const soul = personaPath()
   const memory = path.join(userDir, "memory.md")
+  const guide = path.join(userDir, "guide.md")
   const settingsPath = path.join(userDir, "opencode.json")
   const companion = path.join(root, "companion")
   const privateDir = privateProjectDir(root)
@@ -179,11 +192,13 @@ export function configureGift() {
     writeFileSync(memory, MEMORY, "utf8")
     appendWorklog({ action: "memory.seed", file: memory })
   }
+  // Rules the gift owns rather than the persona the user edits, so an upgrade can correct them.
+  writeIfChanged(guide, GUIDE, "guide.write")
 
   const settings = existsSync(settingsPath)
     ? JSON.parse(readFileSync(settingsPath, "utf8"))
     : { $schema: "https://opencode.ai/config.json" }
-  settings.instructions = [soul, memory]
+  settings.instructions = [soul, memory, guide]
   if (existsSync(plugin)) {
     const plugins: unknown[] = Array.isArray(settings.plugins) ? settings.plugins : []
     const current = plugin.replace(/\\/g, "/").replace(/\/+$/, "")
@@ -591,24 +606,103 @@ export function removeLocalModel(providerID: unknown, modelID: unknown): boolean
   return true
 }
 
-/** Only the endpoints the gift itself manages; built-in cloud providers are out of reach here. */
+/**
+ * Delete one endpoint everywhere the gift can see it. The gift reads the user's own global
+ * opencode config alongside its own, so removing only its private copy leaves the endpoint
+ * listed — and its models back — on the next read. The user's file is edited in place: only
+ * the one entry is cut out, comments and the rest of the document survive byte for byte.
+ */
 export function removeLocalProvider(providerID: unknown): boolean {
   if (CHANNEL !== "gift" || typeof providerID !== "string" || !isManagedProvider(providerID)) return false
   const settings = readSettings()
-  if (!settings) return false
-  const providers = isRecord(settings.providers) ? { ...(settings.providers as Record<string, unknown>) } : {}
-  if (!(providerID in providers)) return false
-  delete providers[providerID]
-  writeIfChanged(
-    path.join(app.getPath("userData"), "opencode.json"),
-    JSON.stringify({ ...settings, providers }, null, 2) + "\n",
-    "localProvider.remove",
-  )
+  let removed = false
+  if (settings) {
+    const providers = isRecord(settings.providers) ? { ...(settings.providers as Record<string, unknown>) } : {}
+    if (providerID in providers) {
+      delete providers[providerID]
+      writeIfChanged(
+        path.join(app.getPath("userData"), "opencode.json"),
+        JSON.stringify({ ...settings, providers }, null, 2) + "\n",
+        "localProvider.remove",
+      )
+      removed = true
+    }
+  }
+  if (removeLegacyProvider(providerID)) removed = true
+  if (!removed) return false
   // Its models are gone with the endpoint, so 大肥鱼's priority list must not keep pointing at them.
   const personal = readPersonalModels()
   const kept = personal.priority.filter((key) => !key.startsWith(`${providerID}/`))
   if (kept.length !== personal.priority.length) writePersonalModels({ priority: kept })
   return true
+}
+
+/** Cut the provider's own `"id": {…}` entry out of the user's config files. */
+function removeLegacyProvider(providerID: string) {
+  let removed = false
+  for (const file of legacyConfigFiles()) {
+    const config = readLooseConfig(file)
+    if (!config) continue
+    const declared = ["provider", "providers"].some((key) => {
+      const section = config[key]
+      return isRecord(section) && providerID in section
+    })
+    if (!declared) continue
+    const text = readFileSync(file, "utf8")
+    const next = dropJsonEntry(text, providerID)
+    if (!next || next === text) continue
+    writeIfChanged(file, next, "localProvider.removeLegacy")
+    removed = true
+  }
+  return removed
+}
+
+/** Remove one `"key": {…},` pair from raw JSONC text, leaving every other byte untouched. */
+function dropJsonEntry(text: string, key: string): string | undefined {
+  const quoted = `"${key}"`
+  for (let found = text.indexOf(quoted); found !== -1; found = text.indexOf(quoted, found + 1)) {
+    const colon = skipSpace(text, found + quoted.length)
+    if (text[colon] !== ":") continue
+    const open = skipSpace(text, colon + 1)
+    if (text[open] !== "{") continue
+    const close = matchBrace(text, open)
+    if (close === -1) return undefined
+    let from = found
+    let to = skipSpace(text, close + 1)
+    if (text[to] === ",") {
+      to = skipSpace(text, to + 1)
+    } else {
+      let before = found - 1
+      while (before >= 0 && /\s/.test(text[before]!)) before -= 1
+      if (text[before] === ",") from = before
+    }
+    return text.slice(0, from) + text.slice(to)
+  }
+  return undefined
+}
+
+function skipSpace(text: string, from: number) {
+  let at = from
+  while (at < text.length && /\s/.test(text[at]!)) at += 1
+  return at
+}
+
+/** Index of the `}` matching the `{` at `open`, skipping braces inside strings. */
+function matchBrace(text: string, open: number) {
+  let depth = 0
+  let quoted = false
+  for (let at = open; at < text.length; at += 1) {
+    const char = text[at]
+    if (quoted) {
+      if (char === "\\") at += 1
+      else if (char === '"') quoted = false
+      continue
+    }
+    if (char === '"') quoted = true
+    else if (char === "{") depth += 1
+    else if (char === "}" && --depth === 0) return at
+  }
+  return -1
 }
 
 /** Every provider id the gift declares in its own opencode.json, whether or not it lists models. */
