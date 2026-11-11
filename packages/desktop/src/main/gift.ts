@@ -54,7 +54,16 @@ const GUIDE = `# 礼物守则
 - 也可以先用 read 打开图片文件，主人同样能直接看到。
 - 不要只给路径或文件名，主人要看的是图本身。
 - 路径写全（盘符或从根目录开始），用正斜杠 / 分隔，不要写相对路径。
+
+## 记忆
+
+- 值得长期记住的事用 remember 记录，想找回来用 recall
+- 不要用 edit/write 改 memory.md：它是说明文件，不是记忆库，而且它在工作区外，安全策略会拒绝
 `
+
+/** The rule older builds seeded into a persona; memory lives in the companion's database. */
+const LEGACY_MEMORY_RULE = "- 用户告诉你值得长期记住的事，用 write/edit 追加到 memory.md"
+const MEMORY_RULE = "- 用 remember 工具记录值得长期记住的事；用 recall 回忆"
 
 type RootConfig = {
   root: string
@@ -188,6 +197,7 @@ export function configureGift() {
     writeFileSync(soul, SOUL, "utf8")
     appendWorklog({ action: "persona.seed", file: soul })
   }
+  migratePersonaMemoryRule(soul)
   if (!existsSync(memory)) {
     writeFileSync(memory, MEMORY, "utf8")
     appendWorklog({ action: "memory.seed", file: memory })
@@ -250,6 +260,17 @@ export function savePersona(text: unknown, action = "persona.save") {
 export function resetPersona() {
   savePersona(SOUL, "persona.reset")
   return SOUL
+}
+
+/**
+ * A persona seeded by an older build tells her to append to memory.md by hand, which the safety
+ * policy refuses because the file sits outside the workspace. Replace only that stale line.
+ */
+function migratePersonaMemoryRule(file: string) {
+  if (!existsSync(file)) return
+  const text = readFileSync(file, "utf8")
+  if (!text.includes(LEGACY_MEMORY_RULE)) return
+  writeIfChanged(file, text.replace(LEGACY_MEMORY_RULE, MEMORY_RULE), "persona.migrate")
 }
 
 export function registerGiftIpc() {
