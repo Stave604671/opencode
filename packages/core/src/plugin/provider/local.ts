@@ -22,6 +22,9 @@ export type LocalModel = {
 
 export type LocalDiscoveryClient = ReturnType<typeof createClient>
 
+/** Every local provider speaks the OpenAI-compatible protocol, whether or not it was discovered. */
+const PACKAGE = "@opencode/ai/providers/openai-compatible"
+
 export function createLocalProviderPlugin<Discovered>(input: {
   readonly id: string
   readonly providerID: string
@@ -50,7 +53,9 @@ export function createLocalProviderPlugin<Discovered>(input: {
           (Option.isSome(environment) && environment.value.spawner === EnvironmentUnavailable.spawner)
             ? undefined
             : input.origin)
-        const source = { current: configured(yield* config.entries(), input.providerID, defaultOrigin, suffix) }
+        const entries = yield* config.entries()
+        const source = { current: configured(entries, input.providerID, defaultOrigin, suffix) }
+        const declared = { current: declares(entries, input.providerID) }
         const loaded = { models: [] as readonly Discovered[], hash: "[]" }
 
         yield* ctx.integration.transform((integrations) => {
@@ -59,14 +64,23 @@ export function createLocalProviderPlugin<Discovered>(input: {
         })
 
         yield* ctx.provider.transform((providers) => {
-          if (loaded.models.length === 0) return
+          if (loaded.models.length === 0) {
+            // A provider that config declares still needs its package. Discovery can be down, and the
+            // server this id points at may not own the models it serves (llama.cpp reports
+            // `owned_by: llamacpp`), so a provider without a package could not load any of them.
+            if (declared.current)
+              providers.update(input.providerID, (provider) => {
+                provider.package = PACKAGE
+              })
+            return
+          }
           for (const model of providers.get(input.providerID)?.models.values() ?? []) {
             providers.models.remove(input.providerID, model.id)
           }
           providers.update(input.providerID, (provider) => {
             provider.name = input.name
             provider.activation = "enabled"
-            provider.package = "@opencode/ai/providers/openai-compatible"
+            provider.package = PACKAGE
             provider.settings = {
               baseURL: source.current.baseURL,
               provider: input.providerID,
@@ -128,13 +142,20 @@ export function createLocalProviderPlugin<Discovered>(input: {
         // Keep the last successful inventory through transient outages instead of flickering model availability.
         yield* refresh().pipe(Effect.ignore, Effect.repeat(Schedule.spaced(interval)), Effect.forkScoped)
         const reload = Effect.fn("LocalProviderPlugin.reload")(function* () {
-          const next = configured(yield* config.entries(), input.providerID, defaultOrigin, suffix)
+          const entries = yield* config.entries()
+          const next = configured(entries, input.providerID, defaultOrigin, suffix)
+          const wasDeclared = declared.current
+          declared.current = declares(entries, input.providerID)
           if (
             next.baseURL === source.current.baseURL &&
             next.apiKey === source.current.apiKey &&
             next.root === source.current.root
-          )
+          ) {
+            // Config that starts declaring this provider needs the transform above to run again so
+            // the provider carries its package. The endpoint did not change, so skip rediscovery.
+            if (declared.current !== wasDeclared) yield* ctx.provider.reload()
             return
+          }
           source.current = next
           loaded.models = []
           loaded.hash = "[]"
@@ -181,6 +202,11 @@ function createClient(
         Effect.timeout("1 second"),
       ),
   }
+}
+
+/** Whether config declares this provider, even when its local server cannot be discovered. */
+function declares(entries: readonly Entry[], providerID: string) {
+  return entries.some((entry) => entry.type === "document" && entry.info.providers?.[providerID] !== undefined)
 }
 
 function configured(entries: readonly Entry[], providerID: string, origin: string | undefined, suffix: RegExp) {

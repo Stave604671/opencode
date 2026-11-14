@@ -16,7 +16,7 @@ import { PluginTestLayer } from "./fixture"
 const it = testEffect(Layer.merge(PluginTestLayer, Config.testLayer()))
 const decode = Schema.decodeUnknownSync(Info)
 
-const addPlugin = Effect.fn(function* (origin: string, interval: Duration.Input = "1 hour") {
+const addPlugin = Effect.fn(function* (origin?: string, interval: Duration.Input = "1 hour") {
   const plugin = yield* Plugin.Service
   const host = yield* PluginHost.make(plugin)
   yield* make(origin, interval).effect(host)
@@ -288,6 +288,21 @@ describe("VLLMPlugin", () => {
         ({ initial, configured }) => Effect.promise(() => Promise.all([initial.stop(true), configured.stop(true)])),
       ),
     10_000,
+  )
+
+  it.live("gives a config-declared provider its package while discovery is unavailable", () =>
+    Effect.gen(function* () {
+      const config = yield* Config.Test
+      const providers = yield* Provider.Service
+      const providerID = Provider.ID.make("vllm")
+      // A closed port stands for a local server that is simply not running.
+      yield* config.setEntries([configuration({ baseURL: "http://127.0.0.1:1/v1" })])
+      yield* addPlugin()
+      yield* Effect.promise(() => Bun.sleep(20))
+      expect(yield* providers.get(providerID)).toMatchObject({
+        package: "@opencode/ai/providers/openai-compatible",
+      })
+    }),
   )
 })
 
