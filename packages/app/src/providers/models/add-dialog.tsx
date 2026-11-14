@@ -15,6 +15,7 @@ const PROVIDERS = [
   { id: "vllm", label: "vLLM" },
   { id: "lmstudio", label: "LM Studio" },
   { id: "ollama", label: "Ollama" },
+  { id: "llamacpp", label: "llama.cpp" },
 ] as const
 
 type ProbeModel = { id: string; context?: number }
