@@ -63,8 +63,14 @@ export function createNotificationCoordinator() {
     sound(eventID: string, run: () => Promise<unknown> | void) {
       return once("sound", eventID, run)
     },
-    system(eventID: string, run: () => Promise<unknown> | void) {
+    system(eventID: string, run: () => Promise<unknown> | void, options?: { always?: boolean }) {
       return once("system", eventID, async () => {
+        // `always` is for a line the pet has to say out loud: a reach-out is the point of the
+        // message, so it speaks even while the user is looking at a window. That also means it
+        // cannot wait on FOCUS_LOCK, which a focused window holds; the per-event lock above and
+        // the claim still keep a single window from saying it twice.
+        if (options?.always) return run()
+
         if (typeof document !== "undefined" && document.hasFocus()) return
 
         if (!locks) return run()

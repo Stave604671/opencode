@@ -238,7 +238,7 @@ export function createServerNotificationState(input: {
   }
 
   const handleSessionIdle = (sessionID: string, eventID: string) => {
-    void lookup(sessionID).then((session) => {
+    void lookup(sessionID).then(async (session) => {
       if (disposed.value) return
 
       if (!session) return
@@ -249,19 +249,31 @@ export function createServerNotificationState(input: {
       // not looking at the session — reaching out is the whole point, so it speaks
       // even while the window has focus. Reflections and the diary are her private
       // evening reckoning and stay silent, no bubble.
+      //
+      // A session nobody has opened has no transcript here, and the kind of message can only be
+      // read from it. Load it first: otherwise her reach-out looks like any other completion and
+      // stays silent on the pet, and the diary would be announced like a finished task.
+      if (input.data.session.message.list(sessionID).length === 0)
+        await input.data.session.message.sync(sessionID).catch(() => undefined)
+
+      if (disposed.value) return
+
       const messages = input.data.session.message.list(sessionID)
       const companion = companionKind(messages)
       if (companion) {
         if ((companion === "proactive" || companion === "greet") && settings.notifications.agent()) {
           const line = summarizeReply(lastReplyText(messages)) ?? language.t("notification.speech.doneUnknown")
-          void input.coordinator.system(`${input.key}\0${eventID}`, () =>
-            platform.notify(
-              line,
-              undefined,
-              () => openNotificationSession(tabs, input.key, sessionID),
-              "info",
-              { always: true },
-            ),
+          void input.coordinator.system(
+            `${input.key}\0${eventID}`,
+            () =>
+              platform.notify(
+                line,
+                undefined,
+                () => openNotificationSession(tabs, input.key, sessionID),
+                "info",
+                { always: true },
+              ),
+            { always: true },
           )
         }
         return
