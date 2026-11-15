@@ -152,7 +152,12 @@ const toolResult = (tool: SessionMessage.AssistantTool, providerMetadata: Provid
   }
 }
 
-const assistant = (message: SessionMessage.Assistant, model: Model.Ref, providerMetadataKey: string) => {
+const assistant = (
+  message: SessionMessage.Assistant,
+  model: Model.Ref,
+  providerMetadataKey: string,
+  replayReasoning: boolean,
+) => {
   const sameProvider = message.model.providerID === model.providerID
   const sameModel = sameProvider && message.model.id === model.id
   const reuseProviderMetadata = sameModel && message.error === undefined
@@ -171,7 +176,8 @@ const assistant = (message: SessionMessage.Assistant, model: Model.Ref, provider
         },
       ]
     // Let the destination adapter handle readable reasoning after a model/provider switch.
-    if (item.type === "reasoning")
+    if (item.type === "reasoning") {
+      if (!replayReasoning) return []
       return reuseProviderMetadata && !reasoningInterrupted
         ? [
             {
@@ -183,6 +189,7 @@ const assistant = (message: SessionMessage.Assistant, model: Model.Ref, provider
         : item.text.length > 0
           ? [{ type: message.error === undefined && !reasoningInterrupted ? "reasoning" : "text", text: item.text }]
           : []
+    }
     // Call-side metadata is model-scoped proof of generation (Gemini thought
     // signatures, OpenAI encrypted reasoning): only the producing model may
     // replay it.
@@ -237,7 +244,12 @@ const modelSwitched = (message: SessionMessage.ModelSelected, model: Model.Ref):
   return [Message.effort({ effort: to.effort, previous: from.effort })]
 }
 
-function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMetadataKey: string): Message[] {
+function toLLMMessage(
+  message: SessionMessage.Info,
+  model: Model.Ref,
+  providerMetadataKey: string,
+  replayReasoning: boolean,
+): Message[] {
   switch (message.type) {
     case "agent-switched":
     case "idle":
@@ -289,7 +301,7 @@ function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMe
         }),
       ]
     case "assistant":
-      return assistant(message, model, providerMetadataKey)
+      return assistant(message, model, providerMetadataKey, replayReasoning)
     case "compaction": {
       if (message.status !== "completed") return []
       // History selection only keeps native windows the target model can replay.
@@ -315,8 +327,21 @@ function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMe
 }
 
 /** Translate projected Session history into canonical @opencode/ai context. */
+export type ReasoningReplay = "all" | "latest"
+
 export const toLLMMessages = (
   messages: readonly SessionMessage.Info[],
   model: Model.Ref,
   providerMetadataKey: string = model.providerID,
-) => messages.flatMap((message) => toLLMMessage(message, model, providerMetadataKey))
+  options: { readonly reasoning?: ReasoningReplay } = {},
+) => {
+  const latest =
+    options.reasoning === "latest"
+      ? messages.findLast(
+          (message) => message.type === "assistant" && message.content.some((part) => part.type === "reasoning"),
+        )?.id
+      : undefined
+  return messages.flatMap((message) =>
+    toLLMMessage(message, model, providerMetadataKey, options.reasoning !== "latest" || message.id === latest),
+  )
+}

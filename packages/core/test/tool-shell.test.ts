@@ -1450,7 +1450,7 @@ describe("ShellTool", () => {
         Effect.promise(() => tmpdir()),
         (tmp) => {
           reset()
-          const bytes = ToolOutput.MAX_BYTES + 1024
+          const bytes = 20 * 1024
           return withSession(tmp.path, (registry) =>
             executeTool(registry, call({ command: overflowCommand(bytes) }, "call-overflow")),
           ).pipe(

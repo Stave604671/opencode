@@ -183,6 +183,32 @@ describe("WebSearchTool registration", () => {
     }),
   )
 
+  it.effect("keeps five short previews and leaves the rest in structured output", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup
+      yield* fixture.websearch.select(WebSearch.ID.make("exa"))
+      fixture.results = Array.from({ length: 7 }, (_, index) => ({
+        url: `https://example.com/${index + 1}`,
+        title: `Result ${index + 1}`,
+        content: "x".repeat(800),
+        time: {},
+      }))
+      const result = yield* executeTool(fixture.registry, {
+        sessionID,
+        ...toolIdentity,
+        call: { type: "tool-call", id: "call-preview", name: "websearch", input: { query: "long results" } },
+      })
+      expect(result.status).toBe("completed")
+      expect((result.output as { results?: unknown[] }).results).toHaveLength(7)
+      const text = (result.content ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")
+      expect(text).toContain("Result 1")
+      expect(text).toContain("Result 5")
+      expect(text).not.toContain("Result 6")
+      expect(text).toContain("Content truncated. Use webfetch with this URL for the full page.")
+      expect(text).toContain("[2 more results omitted. Refine the query or use webfetch for a specific page.]")
+    }),
+  )
+
   it.effect("uses the concise no-results fallback", () =>
     Effect.gen(function* () {
       const fixture = yield* setup

@@ -32,6 +32,13 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Shell.No
 const EXITED_LIMIT = 25
 export const RETENTION = Duration.days(7)
 export const DIRECTORY = "shell"
+/**
+ * The model only sees the tail of a command's output; the full stream stays in the shell's
+ * output file. Keep this below the generic tool-output budget because terminal logs are noisy
+ * and every later step replays this result.
+ */
+const MODEL_MAX_BYTES = 16 * 1024
+const MODEL_MAX_LINES = 800
 
 type Info = Shell.Info
 type CreateInput = Shell.CreateInput & {
@@ -243,8 +250,8 @@ const layer = () =>
         )
         const capture = yield* Effect.gen(function* () {
           const limits = Config.latest(yield* config.entries(), "tool_output")
-          const maxLines = limits?.max_lines ?? ToolOutput.MAX_LINES
-          const maxBytes = limits?.max_bytes ?? ToolOutput.MAX_BYTES
+          const maxLines = limits?.max_lines ?? Math.min(ToolOutput.MAX_LINES, MODEL_MAX_LINES)
+          const maxBytes = limits?.max_bytes ?? Math.min(ToolOutput.MAX_BYTES, MODEL_MAX_BYTES)
           const latest = yield* output(info.id, { cursor: Number.MAX_SAFE_INTEGER })
           const page = yield* output(info.id, { cursor: Math.max(0, latest.size - maxBytes), limit: maxBytes })
           const lines = page.output.split("\n")

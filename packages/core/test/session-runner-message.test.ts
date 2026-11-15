@@ -82,6 +82,34 @@ describe("toLLMMessages", () => {
     expect(messages.map((message) => message.id)).toEqual([id("text"), id("reasoning")])
   })
 
+  test("keeps only the newest assistant reasoning when requested", () => {
+    const assistant = (value: string, content: SessionMessage.Assistant["content"]) =>
+      SessionMessage.Assistant.make({
+        id: id(value),
+        type: "assistant",
+        agent: build,
+        model: { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") },
+        content,
+        time: { created, completed: created },
+      })
+    const messages = toLLMMessages(
+      [
+        assistant("first", [SessionMessage.AssistantReasoning.make({ type: "reasoning", text: "first thought" })]),
+        assistant("second", [
+          SessionMessage.AssistantReasoning.make({ type: "reasoning", text: "second thought" }),
+          SessionMessage.AssistantText.make({ type: "text", text: "answer" }),
+        ]),
+        assistant("third", [SessionMessage.AssistantText.make({ type: "text", text: "next" })]),
+      ],
+      model,
+      model.providerID,
+      { reasoning: "latest" },
+    )
+
+    expect(messages.map((message) => message.id)).toEqual([id("second"), id("third")])
+    expect(messages[0]?.content.map((part) => part.type)).toEqual(["reasoning", "text"])
+  })
+
   test("maps every top-level Session message type", () => {
     const file = FileAttachment.make({
       data: Base64.make("aGVsbG8="),

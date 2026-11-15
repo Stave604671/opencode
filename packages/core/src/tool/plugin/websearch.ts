@@ -11,6 +11,9 @@ import { WebSearch } from "../../websearch.js"
 
 export const name = "websearch"
 export const NO_RESULTS = "No search results found. Please try a different query."
+/** The model sees a short, source-linked preview; full result bodies stay in structured output. */
+const MODEL_RESULTS = 5
+const MODEL_CONTENT_CHARS = 600
 const providerSelectionLock = Semaphore.makeUnsafe(1)
 const httpErrors = new Map([
   [429, "Web search rate limited (HTTP 429)"],
@@ -150,18 +153,27 @@ export const Plugin = {
                 provider: result.providerID,
                 results: result.results,
               }
-              const content = output.results.length
-                ? output.results
+              const shown = output.results.slice(0, MODEL_RESULTS)
+              const content = shown.length
+                ? shown
                     .map((result) => {
                       const title = result.title ?? result.url
                       const published = result.time.published
                         ? `\nPublished: ${new Date(result.time.published).toISOString()}`
                         : ""
-                      return `## [${title}](${result.url})${published}${result.content ? `\n\n${result.content}` : ""}`
+                      return `## [${title}](${result.url})${published}${result.content ? `\n\n${preview(result.content)}` : ""}`
                     })
                     .join("\n\n")
                 : NO_RESULTS
-              return { output, content, metadata: { provider: output.provider } }
+              const omitted = output.results.length - shown.length
+              return {
+                output,
+                content:
+                  omitted === 0
+                    ? content
+                    : `${content}\n\n[${omitted} more results omitted. Refine the query or use webfetch for a specific page.]`,
+                metadata: { provider: output.provider },
+              }
             }).pipe(
               Effect.mapError((error) => {
                 const fallback = `Unable to search the web for ${input.query}`
@@ -193,4 +205,10 @@ export const Plugin = {
     yield* ctx.session.hook("compaction", hook)
     yield* ctx.session.hook("generate", hook)
   }),
+}
+
+function preview(text: string) {
+  const chars = Array.from(text)
+  if (chars.length <= MODEL_CONTENT_CHARS) return text
+  return `${chars.slice(0, MODEL_CONTENT_CHARS).join("").trimEnd()}\n[Content truncated. Use webfetch with this URL for the full page.]`
 }

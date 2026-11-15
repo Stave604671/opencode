@@ -136,6 +136,17 @@ describe("ToolOutput", () => {
     ),
   )
 
+  it.live("bounds an oversized result to the default budget", () =>
+    withStore((output) =>
+      Effect.gen(function* () {
+        const text = "x".repeat(ToolOutput.MAX_BYTES + 1)
+        const result = yield* output.truncate({ content: [{ type: "text", text }] })
+        expect(result.metadata).toMatchObject({ truncated: true })
+        expect(JSON.stringify(result.content).length).toBeLessThan(text.length)
+      }),
+    ),
+  )
+
   it.live("uses file modification time when IDs wrap", () =>
     withStore((output, fs, root) =>
       Effect.gen(function* () {
