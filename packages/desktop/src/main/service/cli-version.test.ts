@@ -61,6 +61,10 @@ describe("cli-version", () => {
   // The file follows the CLI, not the app: a source build of the desktop runs whichever CLI it downloaded or built.
   test.each([
     { version: "0.0.0-dev-9", server: undefined, expected: path.join("/state", "opencode", "service-dev.json") },
+    // Every channel build names its registration after its channel, so a gift build must never point at the
+    // `service.json` a released channel shares.
+    { version: "0.0.0-gift-202611151726", server: undefined, expected: path.join("/state", "opencode", "service-gift.json") },
+    { version: "0.0.0-preview-a-3", server: undefined, expected: path.join("/state", "opencode", "service-preview-a.json") },
     { version: "2.0.32", server: undefined, expected: undefined },
     { version: "0.0.0-beta-2", server: undefined, expected: undefined },
     { version: "local", server: "local", expected: path.join("/state", "opencode", "service-local.json") },

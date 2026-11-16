@@ -58,9 +58,21 @@ const connect = Effect.fn("BackgroundService.connect")(function* (mode: "initial
     server: process.env.OPENCODE_DESKTOP_SERVER_CHANNEL,
     stateHome,
   })
-  const file = isolated
-    ? yield* Effect.promise(() => pickRegistration(registrationCandidates(path.join(stateHome, "opencode"), preferred)))
-    : preferred
+  // An isolated channel writes only its own registration, so a different file in this directory that answers with
+  // another version belongs to a service an older channel left behind. `ensure()` would replace it, delete that file
+  // and then keep watching the name it just deleted while the new service registers under `preferred` — the timeout
+  // this whole function used to hit after a reinstall changed the bundled CLI's channel. Retire it here instead and
+  // let this launch run under its own name. A file that answers with our version stays adoptable, because a released
+  // CLI reporting a dev version still writes `service.json`.
+  const directory = path.join(stateHome, "opencode")
+  const picked = isolated
+    ? yield* Effect.promise(() => pickRegistration(registrationCandidates(directory, preferred)))
+    : undefined
+  const retire =
+    picked !== undefined && preferred !== undefined && picked.file !== preferred && picked.version !== cli.version
+  if (retire)
+    yield* Effect.tryPromise(() => client.Service.stop({ file: picked.file!, pty: "clear" })).pipe(Effect.ignore)
+  const file = isolated ? (retire ? preferred : (picked?.file ?? preferred)) : preferred
 
   const ensure = (required = version) =>
     client.Service.ensure({
@@ -142,17 +154,29 @@ function endpoint(url: string | undefined) {
  * while `process.kill(pid, 0)` fails, which read as "dead" and sent `ensure()` after a service that was already up.
  * Falling back to the first candidate keeps the name the CLI is most likely to write — the one already on disk, or the
  * version-derived name on a first launch — so a spawned service is found when it registers.
+ *
+ * The answering registration's own version comes back with it: only the caller knows which build it runs, and an
+ * answer alone cannot say whether that service belongs to this build or to a channel that left it behind.
  */
-async function pickRegistration(files: readonly string[]) {
-  for (const file of files) if (await answering(file)) return file
-  return files[0]!
+async function pickRegistration(files: readonly string[]): Promise<{ file: string; version?: string }> {
+  for (const file of files) {
+    const version = await answering(file)
+    if (version !== false) return { file, version: version === "" ? undefined : version }
+  }
+  return { file: files[0]! }
 }
 
+/** The version the registration names when its own service answers, `""` when it answers without one, else `false`. */
 async function answering(file: string) {
   try {
     const value: unknown = JSON.parse(await readFile(file, "utf8"))
     if (typeof value !== "object" || value === null) return false
-    const { pid, url, password } = value as { pid?: unknown; url?: unknown; password?: unknown }
+    const { pid, url, password, version } = value as {
+      pid?: unknown
+      url?: unknown
+      password?: unknown
+      version?: unknown
+    }
     if (typeof pid !== "number" || typeof url !== "string") return false
 
     const target = new URL(url)
@@ -168,7 +192,8 @@ async function answering(file: string) {
     })
     if (!response.ok) return false
     const info = (await response.json()) as { pid?: unknown }
-    return info.pid === pid
+    if (info.pid !== pid) return false
+    return typeof version === "string" ? version : ""
   } catch {
     return false
   }

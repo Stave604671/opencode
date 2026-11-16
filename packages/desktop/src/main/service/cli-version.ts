@@ -30,10 +30,28 @@ export function releasedBuild(version: string) {
   return !version.startsWith("0.0.0-dev-")
 }
 
+/** The channels that share one released registration, port and database. */
+const SHARED_CHANNELS = new Set(["latest", "beta", "next"])
+
+/**
+ * The channel a `0.0.0-<channel>-<build>` version names, or undefined for a released version.
+ *
+ * The CLI names both its version and its registration after its build channel, so the version is the only thing the
+ * desktop needs to predict the file a bundled CLI will write.
+ */
+function versionChannel(version: string) {
+  return /^0\.0\.0-([a-zA-Z0-9._-]+?)-\d+$/.exec(version)?.[1]
+}
+
 /**
  * The registration file the CLI writes, or undefined for the shared `service.json` of the released channels. Follows
- * the CLI itself rather than the app's channel, because a source build can run any CLI: a dev build writes
- * `service-dev.json`, a released one `service.json`. Matches the CLI's `ServiceConfig.filename`.
+ * the CLI itself rather than the app's channel, because a source build can run any CLI: `service-<channel>.json` for a
+ * channel build, `service.json` for a released one. Matches the CLI's `ServiceConfig.filename`.
+ *
+ * A channel build is not only `dev`: gift and every other preview channel name their registration after themselves
+ * too. Deriving that from the version keeps such a build on its own file instead of the `service.json` a released
+ * channel owns — a replace that deleted `service.json` while the new service registered as `service-gift.json` left
+ * `ensure()` watching a name nothing would ever write again.
  */
 export function serviceFile(input: {
   /** The CLI's version. */
@@ -43,6 +61,10 @@ export function serviceFile(input: {
   readonly stateHome: string
 }) {
   if (input.server === "local") return path.join(input.stateHome, "opencode", "service-local.json")
+
+  const channel = versionChannel(input.version)
+  if (channel !== undefined && !SHARED_CHANNELS.has(channel))
+    return path.join(input.stateHome, "opencode", `service-${channel}.json`)
 
   if (!releasedBuild(input.version)) return path.join(input.stateHome, "opencode", "service-dev.json")
 
