@@ -51,9 +51,11 @@ describe("cli-version", () => {
     { running: "0.0.0-beta-1", expected: true },
     { running: "0.0.0-beta-3", expected: true },
     { running: "2.0.32", expected: true },
+    { running: "2.2.0-beta-21180", expected: true },
     { running: "0.0.0-next-5", expected: true },
     // A dev build an older dev CLI registered in the shared file is replaced.
     { running: "0.0.0-dev-21146", expected: false },
+    { running: "2.2.0-dev-21146", expected: false },
   ])("releasedBuild($running) -> $expected", (input) => {
     expect(releasedBuild(input.running)).toBe(input.expected)
   })
@@ -61,12 +63,16 @@ describe("cli-version", () => {
   // The file follows the CLI, not the app: a source build of the desktop runs whichever CLI it downloaded or built.
   test.each([
     { version: "0.0.0-dev-9", server: undefined, expected: path.join("/state", "opencode", "service-dev.json") },
+    { version: "2.2.0-dev-21146", server: undefined, expected: path.join("/state", "opencode", "service-dev.json") },
     // Every channel build names its registration after its channel, so a gift build must never point at the
     // `service.json` a released channel shares.
     { version: "0.0.0-gift-202611151726", server: undefined, expected: path.join("/state", "opencode", "service-gift.json") },
+    { version: "2.2.0-gift-202611240629", server: undefined, expected: path.join("/state", "opencode", "service-gift.json") },
     { version: "0.0.0-preview-a-3", server: undefined, expected: path.join("/state", "opencode", "service-preview-a.json") },
+    { version: "2.2.0-preview-a-3", server: undefined, expected: path.join("/state", "opencode", "service-preview-a.json") },
     { version: "2.0.32", server: undefined, expected: undefined },
     { version: "0.0.0-beta-2", server: undefined, expected: undefined },
+    { version: "2.2.0-beta-21180", server: undefined, expected: undefined },
     { version: "local", server: "local", expected: path.join("/state", "opencode", "service-local.json") },
   ])("serviceFile($version, server=$server)", (input) => {
     expect(serviceFile({ ...input, stateHome: "/state" })).toBe(input.expected)

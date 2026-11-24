@@ -25,22 +25,29 @@ export function serviceVersion(input: {
   return input.version
 }
 
-/** Whether a server version comes from a released channel (stable, beta, next) rather than a dev build. */
-export function releasedBuild(version: string) {
-  return !version.startsWith("0.0.0-dev-")
-}
-
 /** The channels that share one released registration, port and database. */
 const SHARED_CHANNELS = new Set(["latest", "beta", "next"])
 
 /**
- * The channel a `0.0.0-<channel>-<build>` version names, or undefined for a released version.
+ * Whether a server version comes from a released build (stable, beta, next) rather than a dev build.
+ *
+ * Only `dev` is excluded: it is the channel that repeats for every merge, while beta keeps whichever released server it
+ * finds in the shared registration.
+ */
+export function releasedBuild(version: string) {
+  return versionChannel(version) !== "dev"
+}
+
+/**
+ * The channel a preview version names, or undefined for a released version.
  *
  * The CLI names both its version and its registration after its build channel, so the version is the only thing the
- * desktop needs to predict the file a bundled CLI will write.
+ * desktop needs to predict the file a bundled CLI will write. Preview versions end in their build number, as
+ * `<base>-<channel>-<build>` (`2.2.0-gift-202611240629`), which is also how builds before they carried the base version
+ * looked (`0.0.0-gift-202611151758`). The channel is greedy so a name that ends in a number keeps it.
  */
 function versionChannel(version: string) {
-  return /^0\.0\.0-([a-zA-Z0-9._-]+?)-\d+$/.exec(version)?.[1]
+  return /^\d+\.\d+\.\d+-(.+)-(\d+(?:\.\d+)?)$/.exec(version)?.[1]
 }
 
 /**
@@ -87,9 +94,9 @@ export function shouldRetryEnsure(pinned: boolean, message: string) {
  *
  * The CLI names its registration after its build channel — `service.json` for the released channels,
  * `service-<channel>.json` otherwise — while `serviceFile` infers the name from the version string. A bundled CLI that
- * reports a `0.0.0-dev-*` version but carries a released channel therefore writes `service.json` where the version
- * guess looks for `service-dev.json`. Every `ensure()` then saw no registration, spawned contender after contender
- * against the fixed port the healthy service already held, and timed out after two minutes.
+ * reports a `dev` version but carries a released channel therefore writes `service.json` where the version guess looks
+ * for `service-dev.json`. Every `ensure()` then saw no registration, spawned contender after contender against the
+ * fixed port the healthy service already held, and timed out after two minutes.
  *
  * An isolated channel owns one state directory, so the directory itself is the authority: every `service*.json` in
  * it belongs to the service this app runs. The caller picks the one that answers; `preferred` stays last so a first

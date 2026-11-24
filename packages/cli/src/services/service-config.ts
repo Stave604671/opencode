@@ -75,9 +75,9 @@ export function versionBelongsToChannel(
 ) {
   if (version === undefined) return false
   if (version === installedVersion) return true
-  const prefix = `0.0.0-${channel}-`
-  if (!version.startsWith(prefix)) return false
-  return /^\d+(?:\.\d+)?$/.test(version.slice(prefix.length))
+  // Preview versions end in their build number: `<base>-<channel>-<build>`, and `0.0.0-<channel>-<build>` before they
+  // carried the base version. The channel is greedy so a name that ends in a number keeps it.
+  return /^\d+\.\d+\.\d+-(.+)-(\d+(?:\.\d+)?)$/.exec(version)?.[1] === channel
 }
 
 export const migrateRegistration = Effect.fnUntraced(function* (
