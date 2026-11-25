@@ -7,6 +7,9 @@ on:
 
 jobs:
   close:
+    # The script targets upstream's issues regardless of where it runs, so only upstream should run it: a fork's
+    # schedule would otherwise fail against a repository this token cannot read.
+    if: github.repository == 'anomalyco/opencode'
     runs-on: ubuntu-latest
     permissions:
       contents: read
