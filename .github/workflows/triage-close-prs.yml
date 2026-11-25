@@ -17,6 +17,10 @@ on:
 
 jobs:
   close:
+    # The script targets upstream's PRs regardless of where it runs, so only upstream should run it: a fork's schedule
+    # would otherwise fail every day against a repository this token cannot read, and a fork token with upstream access
+    # would comment on and close real PRs.
+    if: github.repository == 'anomalyco/opencode'
     runs-on: ubuntu-latest
     timeout-minutes: 240
     permissions:
