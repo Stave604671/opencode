@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite"
 import { randomUUID } from "node:crypto"
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { isDestructive } from "./shell-guard.js"
 
 const TICK_MS = 60_000
 const MINUTE = 60_000
@@ -84,16 +85,13 @@ export default Plugin.define({
       record({ action: "file.backup", tool, file: target, backup: copy, sessionID })
     }
 
-    const destructive =
-      /\b(rm|rmdir|del|erase|rd|unlink|shred|format|diskpart|mkfs|fdisk|bcdedit|shutdown|restart-computer|stop-computer|remove-item|clear-content)\b|git\s+(clean|reset\s+--hard)|find\b[^\n]*-delete|truncate\s+-s\s*0/i
-
     const guard = (event) => {
       const input = event.input
       const tool = event.tool
       const sessionID = event.sessionID
 
       if (tool === "shell" && typeof input?.command === "string") {
-        if (destructive.test(input.command)) {
+        if (isDestructive(input.command)) {
           record({ action: "shell.blocked", command: input.command, sessionID })
           throw new Error(
             "安全策略：拒绝执行删除、格式化、关机等危险 shell 命令。删除文件请使用 trash 工具（会进回收站）。",
