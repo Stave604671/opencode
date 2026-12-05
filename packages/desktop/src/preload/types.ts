@@ -30,6 +30,7 @@ export type ElectronNative = {
         tools: boolean
         image: boolean
         reasoning: boolean
+        sampling?: { temperature?: number; top_p?: number; presence_penalty?: number }
       }>
     >
     writeLocalModel(input: {
@@ -43,6 +44,7 @@ export type ElectronNative = {
       tools?: boolean
       image?: boolean
       reasoning?: boolean
+      sampling?: { temperature?: number; top_p?: number; presence_penalty?: number }
     }): Promise<boolean>
     removeLocalModel(providerID: string, modelID: string): Promise<boolean>
     removeLocalProvider(providerID: string): Promise<boolean>

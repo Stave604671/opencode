@@ -32,6 +32,8 @@ export type LocalModelEntry = {
   tools: boolean
   image: boolean
   reasoning: boolean
+  /** Qwen4 sampling overrides; absent means the documented per-mode defaults apply. */
+  sampling?: { temperature?: number; top_p?: number; presence_penalty?: number }
 }
 
 export type LocalModelInput = {
@@ -45,6 +47,7 @@ export type LocalModelInput = {
   tools?: boolean
   image?: boolean
   reasoning?: boolean
+  sampling?: { temperature?: number; top_p?: number; presence_penalty?: number }
 }
 
 export type LocalProbeModel = { id: string; context?: number }

@@ -87,6 +87,9 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
     tools: boolean
     image: boolean
     reasoning: boolean
+    temperature: string
+    topP: string
+    presencePenalty: string
     probing: boolean
     saving: boolean
     discovered: ProbeModel[]
@@ -105,6 +108,9 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
     tools: initial?.tools ?? true,
     image: initial?.image ?? false,
     reasoning: initial?.reasoning ?? false,
+    temperature: initial?.sampling?.temperature !== undefined ? String(initial.sampling.temperature) : "",
+    topP: initial?.sampling?.top_p !== undefined ? String(initial.sampling.top_p) : "",
+    presencePenalty: initial?.sampling?.presence_penalty !== undefined ? String(initial.sampling.presence_penalty) : "",
     probing: false,
     saving: false,
     discovered: [],
@@ -114,6 +120,17 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
   })
 
   const providerID = () => (store.providerID === "custom" ? store.customID.trim() : store.providerID)
+  /** Qwen4 models get chat-template thinking variants plus editable sampling defaults. */
+  const qwen4 = () => /qwen4/i.test(store.modelID)
+  const samplingInput = () => {
+    const parse = (value: string) => (value.trim() === "" ? undefined : Number(value.trim()))
+    const sampling = {
+      temperature: parse(store.temperature),
+      top_p: parse(store.topP),
+      presence_penalty: parse(store.presencePenalty),
+    }
+    return Object.fromEntries(Object.entries(sampling).filter(([, value]) => value !== undefined && Number.isFinite(value)))
+  }
   const providerOptions = createMemo(() => [
     ...PROVIDERS.map((provider) => ({ id: provider.id, label: provider.label })),
     { id: "custom", label: language.t("dialog.addModel.customProvider") },
@@ -164,6 +181,7 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
         tools: store.tools,
         image: store.image,
         reasoning: store.reasoning,
+        sampling: qwen4() ? samplingInput() : undefined,
       })
       if (!ok) {
         setStore({ saving: false, error: language.t("dialog.addModel.saveFailed") })
@@ -190,6 +208,7 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
         tools: store.tools,
         image: store.image,
         reasoning: store.reasoning,
+        sampling: qwen4() ? samplingInput() : undefined,
       })
       dialog.close()
     } catch (error) {
@@ -364,6 +383,36 @@ export function DialogAddModel(props: { entry?: LocalModelEntry; onSaved?: (entr
               </Switch>
             </div>
           </Section>
+
+          <Show when={qwen4()}>
+            <Section title={language.t("dialog.addModel.sampling")}>
+              <span class="text-11-regular text-v2-text-text-muted">{language.t("dialog.addModel.samplingHint")}</span>
+              <Row label={language.t("dialog.addModel.temperature")}>
+                <TextInput
+                  value={store.temperature}
+                  numeric
+                  placeholder="1.0 / 0.7"
+                  onInput={(event) => setStore({ temperature: event.currentTarget.value })}
+                />
+              </Row>
+              <Row label={language.t("dialog.addModel.topP")}>
+                <TextInput
+                  value={store.topP}
+                  numeric
+                  placeholder="0.95 / 0.80"
+                  onInput={(event) => setStore({ topP: event.currentTarget.value })}
+                />
+              </Row>
+              <Row label={language.t("dialog.addModel.presencePenalty")}>
+                <TextInput
+                  value={store.presencePenalty}
+                  numeric
+                  placeholder="0.0 / 1.5"
+                  onInput={(event) => setStore({ presencePenalty: event.currentTarget.value })}
+                />
+              </Row>
+            </Section>
+          </Show>
         </div>
       </DialogBody>
       <DialogFooter>

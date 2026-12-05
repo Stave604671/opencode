@@ -2,6 +2,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, read
 import path from "node:path"
 import { app, dialog, ipcMain } from "electron"
 import { CHANNEL } from "./constants"
+import { isQwen4, qwen4Variants, readSampling, type LocalModelSampling } from "./qwen4-variants"
 
 const SOUL = `# PhilaGift
 
@@ -491,6 +492,8 @@ export type LocalModelEntry = {
   tools: boolean
   image: boolean
   reasoning: boolean
+  /** Qwen4 sampling overrides the user set; absent means every variant keeps its documented default. */
+  sampling?: LocalModelSampling
 }
 
 export type LocalModelSave = {
@@ -504,6 +507,7 @@ export type LocalModelSave = {
   tools?: boolean
   image?: boolean
   reasoning?: boolean
+  sampling?: LocalModelSampling
 }
 
 function readSettings(): Record<string, unknown> | undefined {
@@ -516,6 +520,8 @@ function readSettings(): Record<string, unknown> | undefined {
     return undefined
   }
 }
+
+export type { LocalModelSampling }
 
 /**
  * Merge one local model into the gift's opencode.json. The endpoint belongs to the model: one
@@ -562,6 +568,14 @@ export function mergeLocalModel(settings: Record<string, unknown>, input: LocalM
     input: ["text", ...(input.image === true ? ["image"] : [])],
     output: ["text"],
     ...(input.reasoning === true ? { reasoning: { supported: true } } : {}),
+  }
+  // Qwen4 needs thinking variants spelled through the chat template; they replace whatever the generic
+  // resolution left behind. The model's own reasoning capability stays off so Core does not add a second set.
+  if (isQwen4(modelID)) {
+    const caps = isRecord(model.capabilities) ? { ...(model.capabilities as Record<string, unknown>) } : {}
+    delete caps.reasoning
+    model.capabilities = caps
+    model.variants = qwen4Variants(input.sampling)
   }
   models[modelID] = model
   provider.models = models
@@ -614,6 +628,7 @@ export function readLocalModels(): LocalModelEntry[] {
         tools: caps.tools === true,
         image: input.includes("image"),
         reasoning: isRecord(caps.reasoning) && caps.reasoning.supported === true,
+        sampling: readSampling(raw),
       })
     }
   }
