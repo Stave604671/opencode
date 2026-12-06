@@ -4,6 +4,8 @@ import { ensurePluginRuntime } from "@opencode/plugin/runtime"
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Cause, Effect } from "effect"
 import { getErrorReported } from "effect/Runtime"
+import { mkdirSync } from "node:fs"
+import path from "node:path"
 import { Commands } from "./commands/commands"
 import { Runtime } from "./framework/runtime"
 import { Observability } from "@opencode/util/observability"
@@ -20,6 +22,14 @@ import { CpuProfile } from "./cpu-profile"
 import { ShutdownDeadline } from "./shutdown-deadline"
 
 ensurePluginRuntime()
+
+// The gift build can record every outgoing model request so a chat-template-controlled model (Qwen4 and
+// friends) can be checked against what was actually sent. Off unless the user opts in with this variable.
+if (OPENCODE_CHANNEL === "gift" && process.env.OPENCODE_GIFT_DUMP_REQUESTS === "1") {
+  const directory = path.join(Global.Path.data, "request-dump")
+  mkdirSync(directory, { recursive: true })
+  process.env.OPENCODE_DUMP_REQUESTS ??= directory
+}
 
 if (process.env.OPENCODE_SSH_ASKPASS_PORT) {
   const { askpass } = await import("./ssh-askpass")

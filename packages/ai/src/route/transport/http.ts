@@ -1,5 +1,7 @@
 import { Clock, Duration, Effect, Stream } from "effect"
 import { Headers, HttpClientRequest } from "effect/http"
+import { appendFileSync, mkdirSync } from "node:fs"
+import path from "node:path"
 import { Auth } from "../auth.js"
 import { render as renderEndpoint } from "../endpoint.js"
 import { Framing } from "../framing.js"
@@ -42,6 +44,27 @@ const bodyWithOverlay = <Body>(body: Body, request: LLMRequest, encodeBody: (bod
     return yield* ProviderShared.invalidRequest("http.body can only overlay JSON object request bodies")
   })
 
+/**
+ * Debug aid for endpoints whose thinking control depends on the chat template. When `OPENCODE_DUMP_REQUESTS`
+ * names a directory, every outgoing JSON body is appended there as one line each, so a misbehaving model can be
+ * checked against what was actually sent. Unset means nothing is written and no file is touched.
+ */
+const dumpRequest = (url: string, bodyText: string) => {
+  const directory = process.env.OPENCODE_DUMP_REQUESTS
+  if (!directory) return
+  try {
+    mkdirSync(directory, { recursive: true })
+    const stamp = new Date().toISOString().replaceAll(":", "-")
+    appendFileSync(
+      path.join(directory, `${stamp}.jsonl`),
+      JSON.stringify({ at: new Date().toISOString(), url, body: JSON.parse(bodyText) }) + "\n",
+      "utf8",
+    )
+  } catch {
+    // A debug dump must never break a request.
+  }
+}
+
 export const jsonRequestParts = <Body>(input: JsonRequestInput<Body>) =>
   Effect.gen(function* () {
     const endpoint = renderEndpoint(input.endpoint, { request: input.request, body: input.body })
@@ -50,6 +73,7 @@ export const jsonRequestParts = <Body>(input: JsonRequestInput<Body>) =>
     }
     const url = endpoint.toString()
     const body = yield* bodyWithOverlay(input.body, input.request, input.encodeBody)
+    dumpRequest(url, body.bodyText)
     const headers = yield* Auth.toEffect(input.auth)({
       request: input.request,
       method: "POST",

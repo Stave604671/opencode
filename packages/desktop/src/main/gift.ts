@@ -168,6 +168,14 @@ function validateDataRoot(root: string) {
 export function configureGift() {
   if (CHANNEL !== "gift") return
 
+  // Debug aid: when the user opts in, record every outgoing model request so a chat-template-controlled
+  // model (Qwen4 and friends) can be checked against what was actually sent. Off unless explicitly enabled.
+  if (process.env.OPENCODE_GIFT_DUMP_REQUESTS === "1") {
+    const directory = path.join(app.getPath("userData"), "request-dump")
+    mkdirSync(directory, { recursive: true })
+    process.env.OPENCODE_DUMP_REQUESTS ??= directory
+  }
+
   const userDir = app.getPath("userData")
   mkdirSync(userDir, { recursive: true })
 
