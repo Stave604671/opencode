@@ -30,6 +30,7 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
   const deadline = Date.now() + timing.promiseTimeout
   const pool = contenderPool(timing)
   let timeouts: { readonly info: Info; readonly count: number } | undefined
+  let restarts = 0
   let announced = false
 
   const announce = (reason: "missing" | "version-mismatch", previousVersion?: string) => {
@@ -83,6 +84,18 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
             console.warn("Background service is not ready; replacement cannot preserve persistent terminals")
           await stop({ file: options.file, pty: decision.pty }).catch(() => undefined)
           pool.evict(service.info.pid)
+        }
+        if (decision._tag === "restart") {
+          // Two restarts separate a transient failure (a database or port still held by the service
+          // this launch replaced) from a fault that will not clear on its own.
+          if (restarts >= 2) throw new Error("Background service failed to start")
+          restarts += 1
+          announce("missing")
+          console.warn("Background service failed to boot; restarting it")
+          await PtyHandoff.clear(options.file ?? fallback())
+          await terminate(service.info, options, timing).catch(() => undefined)
+          pool.evict(service.info.pid)
+          pool.recruitNow()
         }
       } else {
         const failed = pool.reap()

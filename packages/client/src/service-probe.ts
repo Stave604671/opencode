@@ -17,7 +17,8 @@ export type LocalService = {
 
 /**
  * What `ensure()` does with a registered service that answered: return it, keep polling while
- * it starts, replace it because its version does not meet the requirement, or fail.
+ * it starts, replace it because its version does not meet the requirement, restart it because it
+ * booted and gave up, or fail.
  */
 export function decide(service: LocalService, options: DiscoverOptions) {
   if (!matchesVersion(service.version, options))
@@ -27,7 +28,11 @@ export function decide(service: LocalService, options: DiscoverOptions) {
       "Background service uses an incompatible health protocol. Update this client or explicitly restart the service.",
     )
   if (service.state === "ready") return { _tag: "reuse" } as const
-  if (service.state === "failed") return fail("Background service failed to start")
+  // A service that reports `failed` is alive and answering, but its status can never leave that
+  // state. Most often its database or its port was still held by the service this launch replaced,
+  // which is gone by the next attempt, so a restart recovers instead of leaving the caller with a
+  // window that cannot open. `ensure()` bounds how many times it will try.
+  if (service.state === "failed") return { _tag: "restart" } as const
   return { _tag: "wait" } as const
 }
 

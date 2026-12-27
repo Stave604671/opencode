@@ -50,6 +50,7 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
   const timing = ensureTiming(options)
   const pool = contenderPool(timing)
   let timeouts: { readonly info: Info; readonly count: number } | undefined
+  let restarts = 0
   let announced = false
   const announce = (reason: "missing" | "version-mismatch", previousVersion?: string) =>
     Effect.sync(() => {
@@ -101,6 +102,18 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
           yield* Effect.logWarning("Background service is not ready; replacement cannot preserve persistent terminals")
         yield* stop({ file: options.file, pty: decision.pty }).pipe(Effect.ignore)
         pool.evict(service.info.pid)
+      }
+      if (decision._tag === "restart") {
+        // Two restarts separate a transient failure (a database or port still held by the service
+        // this launch replaced) from a fault that will not clear on its own.
+        if (restarts >= 2) return yield* Effect.fail(new Error("Background service failed to start"))
+        restarts += 1
+        yield* announce("missing")
+        yield* Effect.logWarning("Background service failed to boot; restarting it")
+        yield* Effect.tryPromise(() => PtyHandoff.clear(options.file ?? fallback())).pipe(Effect.ignore)
+        yield* terminate(service.info, options, timing).pipe(Effect.ignore)
+        pool.evict(service.info.pid)
+        pool.recruitNow()
       }
       return Option.none()
     }
