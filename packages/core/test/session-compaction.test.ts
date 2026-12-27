@@ -1068,6 +1068,35 @@ for (const background of [false, true]) {
   )
 }
 
+it.effect("summary requests replay only the newest reasoning", () =>
+  Effect.gen(function* () {
+    // Each reply's reasoning is a distinct marker so the request shows which ones were replayed.
+    const reasoningAnswer = (marker: string, input: number) => ({
+      ...measured(marker, input),
+      content: [{ type: "reasoning" as const, text: marker }],
+    })
+    const fixture = yield* summaryFixture([
+      textUser("First question"),
+      reasoningAnswer("older reasoning A", summaryInput / 3),
+      textUser("Second question"),
+      reasoningAnswer("older reasoning B", summaryInput / 3),
+      textUser("Third question"),
+      reasoningAnswer("newest reasoning", summaryInput / 3),
+    ])
+
+    expect(yield* fixture.run()).toEqual({ status: "completed" })
+    expect(requests).toHaveLength(1)
+    // Replaying every reply's reasoning doubles a long request and overflows the model's window, so only the
+    // newest one is sent, exactly as a primary request does.
+    const sent = JSON.stringify(requests[0].messages)
+    expect(sent).toContain("newest reasoning")
+    expect(sent).not.toContain("older reasoning A")
+    expect(sent).not.toContain("older reasoning B")
+    // The conversation went out unchanged: a shortened transcript would also have dropped the reasoning.
+    expect(requests[0].tools).not.toEqual([])
+  }),
+)
+
 it.effect("summary cache prefix still flattens genuinely oversized measured input", () =>
   Effect.gen(function* () {
     const fixture = yield* summaryFixture([

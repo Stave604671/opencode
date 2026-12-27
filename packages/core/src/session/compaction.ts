@@ -968,6 +968,11 @@ const previousCompaction = (messages: ReadonlyArray<SessionMessage.Info>) => {
   return first?.type === "compaction" && first.status === "completed" ? first : undefined
 }
 
+/**
+ * Replays only the newest reasoning, like a primary request. Replaying all of it doubles the request on long
+ * sessions (one measured session carried 297k reasoning characters over 120 messages), which pushes the summary
+ * request past the provider's window and fails every compaction once the conversation is large.
+ */
 const transcript = (context: SessionContext.Loaded, messages: ReadonlyArray<SessionMessage.Info>) =>
   SessionModelRequest.baseTranscript({
     agent: context.agent.info,
@@ -975,6 +980,7 @@ const transcript = (context: SessionContext.Loaded, messages: ReadonlyArray<Sess
     tools: context.tools,
     initial: context.initial,
     messages,
+    reasoning: "latest",
   })
 
 /**
