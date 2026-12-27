@@ -223,6 +223,7 @@ export function createReactiveTimelineProjection(input: {
     rowByKey,
     rows,
     sessionMessageByID,
+    sessionMessages: input.sessionMessages,
     userContextByID,
   }
 }

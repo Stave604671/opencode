@@ -18,13 +18,18 @@ export interface Options {
   readonly legacy?: boolean
 }
 
+/** The prompt that started the turn containing `message`, or undefined when the loaded history does not include it. */
+export function input(messages: readonly Message[], message: Message, options: Options = {}) {
+  const index = options.index ?? messages.findIndex((item) => item.id === message.id)
+  const start = inputIndex(messages, index === -1 ? messages.length : index, options.legacy ?? legacy(messages))
+  return start === -1 ? undefined : messages[start]
+}
+
 /** Milliseconds from the prompt that started the turn until `message` completed, or 0 while it runs. */
 export function duration(messages: readonly Message[], message: Message, options: Options = {}) {
   if (message.time.completed === undefined) return 0
-  const index = options.index ?? messages.findIndex((item) => item.id === message.id)
-  const input =
-    messages[inputIndex(messages, index === -1 ? messages.length : index, options.legacy ?? legacy(messages))]
-  return Math.max(0, message.time.completed - (input?.time.created ?? message.time.created))
+  const prompt = input(messages, message, options)
+  return Math.max(0, message.time.completed - (prompt?.time.created ?? message.time.created))
 }
 
 /** Output and reasoning tokens per second across the turn's steps up to `message`, or undefined until every step has streamed. */

@@ -15,6 +15,17 @@ test("measures turn duration from the user prompt across assistant steps", () =>
   expect(SessionTurn.duration(messages, final)).toBe(29_000)
 })
 
+test("reports the prompt that started a turn and nothing when it is not loaded", () => {
+  const prompt = input("input", 1_000)
+  const final = step("final", { created: 2_000, streamed: 3_000, completed: 4_000 }, 20)
+  const marker: Message = { type: "idle", id: "idle", time: { created: 500 } }
+
+  expect(SessionTurn.input([prompt, final], final)).toBe(prompt)
+  expect(SessionTurn.input([marker, prompt, final], final, { index: 2 })).toBe(prompt)
+  expect(SessionTurn.input([final], final)).toBeUndefined()
+  expect(SessionTurn.input([marker, final], final, { legacy: false })).toBeUndefined()
+})
+
 test("measures request throughput including reasoning without tool time", () => {
   const first = step("assistant-1", { created: 6_000, streamed: 10_000, completed: 20_000 }, 20, 5)
   const final = step("assistant-2", { created: 24_000, streamed: 30_000, completed: 31_000 }, 30, 10)

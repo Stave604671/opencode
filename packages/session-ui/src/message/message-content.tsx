@@ -995,6 +995,7 @@ export function AssistantTextContent(props: {
   message: SessionMessageAssistant
   showCopy: boolean
   turnDurationMs?: number | null
+  turnTokensPerSecond?: number
   /** The finished turn's web searches and fetches, shown as a chip in its footer. */
   sources?: TurnSources
   onOpenSources?: () => void
@@ -1003,6 +1004,10 @@ export function AssistantTextContent(props: {
   const i18n = useI18n()
   const sourcesHost = useSources()
   const numfmt = createMemo(() => new Intl.NumberFormat(i18n.locale()))
+  const ratefmt = createMemo(
+    () => new Intl.NumberFormat(i18n.locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+  )
+
   // A footer that arrives after the reply rendered belongs to a turn that just finished, so its chip fades in.
   let rendered = false
   onMount(() => (rendered = true))
@@ -1043,12 +1048,20 @@ export function AssistantTextContent(props: {
     })
   })
 
+  const tokensPerSecond = createMemo(() => {
+    const rate = props.turnTokensPerSecond
+
+    if (rate === undefined || !(rate > 0) || !Number.isFinite(rate)) return ""
+
+    return i18n.t("ui.message.tokensPerSecond", { rate: ratefmt().format(rate) })
+  })
+
   // Mobile omits the per-response agent and model; see CurrentUserMessageDisplay.
   const mobile = createMediaQuery("(max-width: 767px)")
 
   const meta = createMemo<MetaItem[]>(() => [
     ...(mobile() ? [] : labels()),
-    ...[duration(), interrupted() ? i18n.t("ui.message.interrupted") : ""].flatMap((label) =>
+    ...[duration(), tokensPerSecond(), interrupted() ? i18n.t("ui.message.interrupted") : ""].flatMap((label) =>
       label ? [{ label }] : [],
     ),
   ])

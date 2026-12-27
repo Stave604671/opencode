@@ -6,6 +6,7 @@ import type {
 } from "@opencode/client/promise"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Option, Predicate, Schema } from "effect"
+import { SessionTurn } from "@opencode/util/session-turn"
 import {
   For,
   Match,
@@ -188,22 +189,51 @@ export function createSessionTimelineRowRenderer(input: {
   const workingTurn = (messageID: string) =>
     input.status().type !== "idle" && input.projection.activeMessageID() === messageID
 
-  const duration = (messageID: string) => {
-    const user = input.projection.messageByID().get(messageID)
+  // The footer measures the whole execution from its opening prompt, like the TUI, rather than the last request.
+  // It ends at the last completed step before the next prompt or idle marker, so trailing tool steps count too.
+  const legacyTurns = createMemo(() => SessionTurn.legacy(input.projection.sessionMessages()))
 
-    if (user?.type !== "user") return null
+  const measureTurn = (message: SessionMessageAssistant) => {
+    const messages = input.projection.sessionMessages()
+    const startIndex = messages.findIndex((item) => item.id === message.id)
 
-    const completed = (input.projection.assistantMessagesByParent().get(messageID) ?? emptyAssistantMessages).reduce<
-      number | undefined
-    >((latest, message) => {
-      if (message.time.completed === undefined) return latest
+    if (startIndex === -1 || message.time.completed === undefined) return null
 
-      return latest === undefined ? message.time.completed : Math.max(latest, message.time.completed)
-    }, undefined)
+    const options = { index: startIndex, legacy: legacyTurns() }
+    const prompt = SessionTurn.input(messages, message, options)
 
-    if (completed === undefined || completed < user.time.created) return undefined
+    // A partial leading turn has no loaded prompt to measure from; leave its footer without turn metrics.
+    if (!prompt) return null
 
-    return completed - user.time.created
+    // In marker sessions an assistant before the earliest saved prompt belongs to the same running turn.
+    if (!options.legacy) {
+      for (let index = messages.findIndex((item) => item.id === prompt.id) - 1; index >= 0; index--) {
+        if (messages[index].type === "idle") break
+
+        if (messages[index].type === "assistant") return null
+      }
+    }
+
+    let end = message
+    let endIndex = startIndex
+
+    for (let index = startIndex + 1; index < messages.length; index++) {
+      const next = messages[index]
+
+      if (next.type === "user" || next.type === "shell" || next.type === "idle") break
+
+      if (next.type !== "assistant" || next.time.completed === undefined) continue
+
+      end = next
+      endIndex = index
+    }
+
+    const endOptions = { index: endIndex, legacy: options.legacy }
+
+    return {
+      durationMs: SessionTurn.duration(messages, end, endOptions),
+      tokensPerSecond: SessionTurn.tokensPerSecond(messages, end, endOptions),
+    }
   }
 
   const copyContentID = (messageID: string) => {
@@ -441,6 +471,15 @@ export function createSessionTimelineRowRenderer(input: {
       return item ? contentDefaultOpen(item) : undefined
     })
 
+    const turnMetrics = createMemo(() => {
+      const current = ref()
+      const value = message()
+
+      if (!current || !value || copyContentID(row().userMessageID) !== current.partID) return null
+
+      return measureTurn(value)
+    })
+
     // Only the finished turn's footer part derives them, and only while the host shows sources.
     const turnSourcesValue = createMemo(() => {
       const current = ref()
@@ -466,7 +505,8 @@ export function createSessionTimelineRowRenderer(input: {
                 content={content()}
                 contentID={ref()!.partID}
                 showAssistantCopyPartID={copyContentID(row().userMessageID)}
-                turnDurationMs={duration(row().userMessageID)}
+                turnDurationMs={turnMetrics()?.durationMs ?? null}
+                turnTokensPerSecond={turnMetrics()?.tokensPerSecond}
                 sources={turnSourcesValue()}
                 onOpenSources={() => sourcesHost?.open(row().userMessageID)}
                 defaultOpen={defaultOpen()}

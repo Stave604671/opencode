@@ -26,6 +26,8 @@ story.describe("touch timeline", () => {
     await expect(responseMeta).not.toBeEmpty()
     await expect(responseMeta).not.toContainText("Build")
     await expect(responseMeta).not.toContainText("Sonnet")
+    await expect(responseMeta).toContainText("4s")
+    await expect(responseMeta).toContainText("20.0 tok/s")
   })
 
   story("keeps shell copy visible without hover", async ({ mount }) => {
@@ -57,6 +59,21 @@ story.describe("touch timeline", () => {
   })
 })
 
+story("measures a steered turn from its opening prompt", async ({ mount }) => {
+  const timeline = await mount("current-session-timeline-rows--conversation", { args: { scenario: "steer" } })
+  const answer = timeline.locator('[data-timeline-part-id="msg_story_steer_answer:text:0"]')
+  const meta = answer.locator('[data-slot="text-part-meta"]')
+
+  await answer.hover()
+  await expect(meta.locator('[data-slot="text-part-meta-item"]')).toHaveText([
+    "Build",
+    "Claude Sonnet 4",
+    "Balanced",
+    "7s",
+    "15.0 tok/s",
+  ])
+})
+
 story("desktop message actions still appear on hover and keyboard focus", async ({ mount, page }) => {
   const timeline = await mount("current-session-timeline-rows--conversation", { args: { scenario: "interruption" } })
   expect(await page.evaluate(() => matchMedia("(hover: hover)").matches)).toBe(true)
@@ -80,9 +97,14 @@ story("desktop message actions still appear on hover and keyboard focus", async 
       await expect(meta).toHaveCSS("font-size", "12px")
       await expect(meta).toHaveCSS("line-height", "16px")
       await expect(meta).toHaveCSS("gap", "4px")
-      await expect(meta.locator('[data-slot="text-part-meta-item"]')).toHaveText(["Build", "Claude Sonnet 4", "4s"])
+      await expect(meta.locator('[data-slot="text-part-meta-item"]')).toHaveText([
+        "Build",
+        "Claude Sonnet 4",
+        "4s",
+        "20.0 tok/s",
+      ])
       const separators = meta.locator('[data-slot="text-part-meta-separator"]')
-      await expect(separators).toHaveCount(2)
+      await expect(separators).toHaveCount(3)
       for (const separator of await separators.all()) {
         await expect(separator).toHaveText("\u00B7")
         await expect(separator).toHaveCSS("opacity", "0.66")

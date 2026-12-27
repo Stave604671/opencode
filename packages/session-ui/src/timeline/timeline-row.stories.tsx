@@ -609,7 +609,12 @@ const InterruptedTurn = {
             model: { id: "claude-sonnet-4", providerID: "anthropic" },
             content: [{ type: "text", text: "Before" }],
             error: { type: "MessageAbortedError", message: "Stopped" },
-            time: { created: 1_735_689_633_000, completed: 1_735_689_634_000 },
+            tokens: { input: 1, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+            time: {
+              created: 1_735_689_633_000,
+              streamed: 1_735_689_634_000,
+              completed: 1_735_689_634_000,
+            },
           },
           {
             id: "msg_story_interrupted_after",
@@ -617,7 +622,67 @@ const InterruptedTurn = {
             agent: "build",
             model: { id: "claude-sonnet-4", providerID: "anthropic" },
             content: [{ type: "text", text: "After" }],
-            time: { created: 1_735_689_635_000, completed: 1_735_689_636_000 },
+            tokens: { input: 1, output: 30, reasoning: 0, cache: { read: 0, write: 0 } },
+            time: {
+              created: 1_735_689_635_000,
+              streamed: 1_735_689_636_000,
+              completed: 1_735_689_636_000,
+            },
+          },
+        ],
+      }}
+      width="560px"
+    />
+  ),
+}
+
+const SteeredTurn = {
+  render: () => (
+    <CurrentSessionTimelineStory
+      title="Steered turn"
+      description="The finished response measures the whole execution from its opening prompt, across the steer."
+      document={{
+        sessionID: CURRENT_SESSION_ID,
+        status: { type: "idle" },
+        diffs: [],
+        messages: [
+          {
+            id: "msg_story_steer_user",
+            type: "user",
+            text: "Start the long task.",
+            metadata: { agent: "build", model: STORY_MODEL },
+            time: { created: STORY_TIME },
+          },
+          {
+            id: "msg_story_steer_step",
+            type: "assistant",
+            agent: "build",
+            model: STORY_MODEL,
+            content: [{ type: "text", text: "Checking." }],
+            tokens: { input: 1, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+            time: { created: STORY_TIME + 1_000, streamed: STORY_TIME + 2_000, completed: STORY_TIME + 3_000 },
+          },
+          {
+            id: "msg_story_steer_followup",
+            type: "user",
+            text: "Also check this.",
+            metadata: { agent: "build", model: STORY_MODEL },
+            time: { created: STORY_TIME + 4_000 },
+          },
+          {
+            id: "msg_story_steer_answer",
+            type: "assistant",
+            agent: "build",
+            model: STORY_MODEL,
+            content: [{ type: "text", text: "Done." }],
+            tokens: { input: 1, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+            time: { created: STORY_TIME + 5_000, streamed: STORY_TIME + 6_000, completed: STORY_TIME + 7_000 },
+          },
+          {
+            id: "msg_story_steer_idle",
+            type: "idle",
+            outcome: "succeeded",
+            time: { created: STORY_TIME + 7_001 },
           },
         ],
       }}
@@ -749,6 +814,7 @@ const conversationScenarios = {
   compaction: CompactSession,
   location: MovedLocation,
   interruption: InterruptedTurn,
+  steer: SteeredTurn,
   models: AliasedModelNotices,
   attachments: RichUserAttachments,
   links: UserMessageLinks,
