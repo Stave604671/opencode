@@ -1,0 +1,199 @@
+// ============================================================
+// 自定义模型配置模板（OpenCode v2，官方版可用，不需要 UI）
+// ============================================================
+//
+// 用法：
+//   1. 把下面 "providers" 整块复制进 %USERPROFILE%\.config\opencode\opencode.jsonc
+//      本文件不会被自动加载（文件名不是 opencode.json / opencode.jsonc）。
+//   2. 只改标注 <<< 填 >>> 的地方。
+//   3. 保存即生效（config reload）；没生效就重启。
+//
+// 说明：
+//   - 这里是 JSONC，允许注释和尾逗号，官方用的就是 jsonc-parser。
+//   - "providers"（复数）= v2 写法。旧写法 "provider"（单数）+ npm + options
+//     仍兼容（自动迁移），但新建请用 providers。
+//   - 每个 provider 必须有 package，否则不会加载。
+//   - 每个 model 的 key 默认就是服务端的 model id。
+//     需要改名或 id 里有 / # 时，用 modelID 指向真实 id。
+//
+
+
+// ------------------------------------------------------------
+// 必填项速查（一共 6 个）
+// ------------------------------------------------------------
+//   provider 名        → providers 下的 key，随便起，小写无空格
+//   package            → 固定 "@opencode/ai/providers/openai-compatible"
+//                        （vLLM / llama.cpp / Ollama / LM Studio / 任意 OpenAI 兼容）
+//   settings.baseURL   → 服务的 /v1 地址
+//   settings.apiKey    → 密钥；本地无鉴权就写 "EMPTY"
+//   models 的 key      → 服务端 /v1/models 返回的 id
+//   limit.context      → 该模型真实窗口（不知道就查服务端启动参数）
+//
+
+
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // 可选：明确禁用的 provider id
+  // "disabled_providers": ["digital"],
+
+  "providers": {
+
+    // ==========================================================
+    // 例 1：远程 vLLM / SGLang / 任意 OpenAI 兼容服务
+    // ==========================================================
+    "my-vllm": {
+      // 界面上显示的名字
+      "name": "<<< 填：显示名，例如 My vLLM >>>",
+
+      // 固定写法
+      "package": "@opencode/ai/providers/openai-compatible",
+
+      "settings": {
+        // <<< 填：服务的 /v1 地址，别漏 /v1 >>>
+        "baseURL": "http://<<< 填：主机 >>>:<<< 填：端口 >>>/v1",
+
+        // <<< 填：密钥；本地无鉴权写 "EMPTY" >>>
+        "apiKey": "<<< 填 >>>"
+      },
+
+      "models": {
+        // <<< 填：服务端 /v1/models 返回的模型 id，原样作为 key >>>
+        "Qwen3.8-27B-FP8": {
+          // 显示名，可留空或与 key 相同
+          "name": "<<< 填：显示名，可留空 >>>",
+
+          // 模型类型：chat / decision / image
+          "type": "chat",
+
+          "limit": {
+            // <<< 填：真实上下文窗口（token） >>>
+            "context": 131072,
+
+            // <<< 填：单次回复上限。不确定填 8192，别留空 >>>
+            // 留空会回落到 32000，小窗口模型会直接溢出
+            "output": 8192
+          },
+
+          "capabilities": {
+            // 是否支持工具调用。不支持写 false，否则容易反复报错
+            "tools": true,
+
+            // 输入模态：纯文本 ["text"]，能看图加 "image"
+            "input": ["text"],
+
+            // 输出模态，一般是 ["text"]
+            "output": ["text"]
+          }
+        }
+
+        // 同一服务下的第二个模型，照抄上面那块
+        // ,"另一个模型id": {
+        //   "name": "另一个模型",
+        //   "type": "chat",
+        //   "limit": { "context": 65536, "output": 4096 },
+        //   "capabilities": { "tools": true, "input": ["text"], "output": ["text"] }
+        // }
+      }
+    },
+
+
+    // ==========================================================
+    // 例 2：本机 llama.cpp / Ollama / LM Studio
+    // ==========================================================
+    "llamacpp": {
+      "name": "llama.cpp",
+      "package": "@opencode/ai/providers/openai-compatible",
+
+      "settings": {
+        // llama.cpp 8080；Ollama 11434；LM Studio 1234
+        "baseURL": "http://127.0.0.1:8080/v1",
+        "apiKey": "EMPTY"
+      },
+
+      "models": {
+        // <<< 填：llama-server 的 --alias 或模型文件名 >>>
+        "<<< 填：模型名 >>>": {
+          "name": "<<< 填：显示名 >>>",
+          "type": "chat",
+          "limit": {
+            // <<< 填：llama-server 的 -c 参数值 >>>
+            "context": 65536,
+            // 小窗口一定要压小
+            "output": 4096
+          },
+          "capabilities": { "tools": true, "input": ["text"], "output": ["text"] }
+        }
+      }
+    },
+
+
+    // ==========================================================
+    // 例 3：需要别名，或单独调某个模型的窗口
+    //   在已有 provider 下追加模型，用 modelID 指向真实 id
+    // ==========================================================
+    "openrouter-alias": {
+      "name": "OpenRouter（别名示例）",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://openrouter.ai/api/v1",
+        // <<< 填：真实密钥 >>>
+        "apiKey": "<<< 填 >>>"
+      },
+      "models": {
+        // 左边是界面显示的 id，可以随便起
+        "my-fast-model": {
+          // 右边是服务端真实的 model id
+          "modelID": "<<< 填：真实 model id，例如 anthropic/claude-sonnet-4 >>>",
+          "name": "<<< 填：显示名 >>>",
+          "type": "chat",
+          "limit": { "context": 200000, "output": 8192 },
+          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] }
+        }
+      }
+    }
+
+  }
+}
+
+
+// ============================================================
+// 补充说明
+// ============================================================
+//
+// 【package 可选值】
+//   任意 OpenAI 兼容服务：
+//     "@opencode/ai/providers/openai-compatible"
+//   OpenAI 官方协议（走 /responses）：
+//     "@opencode/ai/providers/openai/responses"
+//   Anthropic 官方协议：
+//     "@opencode/ai/providers/anthropic"
+//   第三方 npm 包（会自动安装）：
+//     "@ai-sdk/openai-compatible@ai-v6"
+//     官方桥接只兼容 AI SDK v6；不写版本会自动装 ai-v6 标签
+//
+// 【limit 三个字段】
+//   context  窗口总量
+//   input    可选，输入上限（很少用）
+//   output   单次输出上限。缺省 32000，本地小模型务必改小。
+//
+// 【capabilities 其它字段】
+//   freeform   是否支持自由格式工具输入（新模型才有）
+//   reasoning  { "supported": true, "toggle": true, "effort": ["low","high"] }
+//              有思考模型才写，写了才会出现 reasoning 档位选择
+//
+// 【per-model 覆盖】
+//   provider 下的 settings / headers / body 应用到所有模型；
+//   model 下的同名段覆盖它。多个模型指不同端点时，在 model 里写 settings.baseURL。
+//
+// 【provider 级别还有】
+//   env            从环境变量读密钥，例如 ["MY_API_KEY"]
+//   compatibility  协议兼容开关，一般不动
+//   headers/body   额外请求头 / 请求体
+//
+// 【排查顺序】
+//   1. 配置没显示     → 检查 package 是否写了、JSON 是否合法
+//   2. 显示但连不上   → 单独 curl 一下 baseURL + /models
+//   3. 能连但一直报错 → 大概率 capabilities.tools 写反，或 limit.output 太大
+//   4. 每次都超长     → limit.context 填大了，改成服务端真实值
+//
